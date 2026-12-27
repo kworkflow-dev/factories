@@ -1,6 +1,6 @@
 # Software factory design
 
-Status: draft for review, 2026-12-25. Checked against kworkflow 0.39.0-alpha.2.
+Status: draft for review, 2026-12-27. Checked against kworkflow 0.39.0-alpha.7.
 
 ## Goal
 
@@ -16,7 +16,7 @@ Out of scope for the first version:
 
 | Use case | Blueprint | Status |
 |---|---|---|
-| An issue to a merged pull request | [`issue-to-merge`](#the-issue-to-merge-blueprint) | designed |
+| An issue to a merged pull request | [`issue-to-merge`](#the-issue-to-merge-blueprint) | designed, with [two example Workflows](../examples/issue-to-merge/README.md) |
 | The pilot, which takes a kworkflow issue labelled `factory` to a pull request the owner merges | `issue-to-merge`, [first cut](#rollout) | pilot, run once end to end |
 | A Slack conversation to merged units of work | [`ai-dlc`](#the-ai-dlc-blueprint) | designed, rollout step 4 |
 | Watching a deploy | [`deploy-watch`](#the-deploy-watch-blueprint) | designed |
@@ -105,23 +105,26 @@ A Workflow that the coordinator starts lists it in `spec.allowedStarters.agents`
 
 ### Stages
 
+These are the stages with the [review in the run](#where-the-review-and-the-merge-happen).
+
 | Stage | Kind | Does | Gate a person answers | Next |
 |---|---|---|---|---|
-| `intake` | agent, read-only | SCOPE's initial review. Reads the issue and the code it touches, and sets the [oversight record](#proportionate-oversight): risk, alignment need and the signals behind them. Returns `{actionable, risk, alignment, signals, summary}`. For a medium alignment need, posts a short plan as an issue comment. | Agent questions, under the `maintainers` policy | A reply without `actionable`, `risk` or `alignment`: `stuck`. Not actionable: end. High alignment need: `spec`. Otherwise: `implement`. |
-| `spec` | agent | Writes `specs/<issue>/spec.md`, `plan.md` and `tasks.md` and opens a draft pull request that says "Fixes #N". Reads the plan gate's last reason on a rework. | none | `plan_approval` |
-| `plan_approval` | approval, `discussWith: spec` | Shows the planner's summary, or its answer to the last message. | "Approve the plan for #N?" 72 h deadline. A message in the run's thread goes to `spec`, and the gate opens again with the answer. | Approved: `implement`. Rejected on the gate's third visit or later: `stuck`. Rejected: `spec`. |
-| `implement` | agent, `continueFrom: implement` | Writes code and tests, and pushes to the same branch and pull request on every visit. The trigger sets `input.branch` to the factory's branch prefix, a blueprint value, followed by the issue number. Reads the latest CI failure, review findings or merge-gate reason. | Tool approvals, per the tool policy | 5 visits used: `stuck`. Otherwise: `pr_head`. |
-| `pr_head` | agent, read-only | Finds the open pull request from `input.branch` and returns `{pr, headSha}`, the head commit GitHub has now. Later a tool step. | none | A reply without `pr` or `headSha`: `stuck`. Otherwise: `ci`. |
+| `intake` | agent, read-only | SCOPE's initial review. Reads the issue and the code it touches, and sets the [oversight record](#proportionate-oversight): risk, alignment need and the signals behind them. Returns `{actionable, risk, alignment, signals, summary}`. For a medium alignment need, posts a short plan as an issue comment. | Agent questions, under the `maintainers` policy | A reply without a known value for `actionable`, `risk` or `alignment`: `stuck`. Not actionable: end. High alignment need: `spec`. Otherwise: `implement`. |
+| `spec` | agent | Writes `specs/<issue>/spec.md`, `plan.md` and `tasks.md` and opens a draft pull request that says "Fixes #N". Reads the plan gate's last reason on a rework. | none | It answered a message at `stuck` or `handoff`: that gate. Otherwise: `plan_approval`. |
+| `plan_approval` | approval | Shows the planner's summary, or its answer to the last message. | "Approve the plan for #N?" 72 h deadline. A message in the run's thread goes to `spec`, and the gate opens again with the answer. | Approved: `implement`. Nobody answered in time, or rejected on the gate's third visit or later: `stuck`. Rejected: `spec`. |
+| `implement` | agent, `continueFrom: implement` | Writes code and tests, and pushes to the same branch and pull request on every visit. The trigger sets `input.branch` to the factory's branch prefix, a blueprint value, followed by the issue number. Reads the latest CI failure, every reviewer's findings, a gate's reason and the comments on the pull request. | Tool approvals, per the tool policy | 5 visits used: `stuck`. It only answered a question, and the commit is the same: the gate or wait that the message closed. Otherwise: `pr_head`. |
+| `pr_head` | agent, read-only | Finds the open pull request from `input.branch` and returns `{pr, headSha}`, the head commit GitHub has now. Later a tool step. | none | A reply without `pr` or `headSha`: `stuck`. The commit that CI already passed: `review`. The commit that CI already failed: `stuck`, unless a person has taken over since. Otherwise: `ci`. |
 | `ci` | waitEvent | Waits for the named CI workflow's run on the `headSha` that `pr_head` returned to complete. | none | Success, skipped or neutral: `review`. Failure or timed out: `implement`. Cancelled, needing approval, any other conclusion, or no run within 2 h: `stuck`. |
-| `review` | agent, read-only, isolated | Reviews the diff with no access to the other agents' reasoning (see [Context](#what-each-agent-sees)). For a large issue, checks the diff against the spec and tasks. Posts findings as review comments. Returns `{verdict, findings, risk}`, and can raise the risk from what the diff touches but not lower it (see [Choosing the path](#choosing-the-path)). | none | A reply without a known risk, or whose last part has no known verdict: `stuck`. Changes requested, and fewer than 3 visits: `implement`. Medium or high risk: `adversarial_review`. `needs_human`: `independent_review`. Otherwise: `approve`, with open findings shown. |
-| `adversarial_review` | agent, read-only, isolated from `review` | Tries to break the change. Medium and high risk only. Returns `{verdict, findings}`. | none | A reply whose last part has no known verdict: `stuck`. Changes: `implement`. High risk, or `needs_human` from either review: `independent_review`. Otherwise: `approve`. |
-| `independent_review` | approval, `reviewers` policy | SCOPE's independent review: a person other than the merge approver challenges the change. Runs on high risk, when a review agent returns `needs_human`, or when the issue has a `needs-human-review` label. | "Independent review of PR #M", with the reason it was asked for | Approved: `approve`. Rejected: `implement`. |
-| `approve` | approval | Shows CI, the review verdict, open findings and the diff link. | "Merge PR #M at commit C for #N?" 72 h deadline. A missed deadline counts as a rejection. | Approved: `merge`. Rejected: `implement`. |
+| `review` | agent, read-only, isolated | Reviews the diff with no access to the other agents' reasoning (see [Context](#what-each-agent-sees)). For a large issue, checks the diff against the spec and tasks. Returns `{verdict, findings, risk}`, and can raise the risk from what the diff touches but not lower it (see [Choosing the path](#choosing-the-path)). | none | A reply without a known risk or verdict: `stuck`. Changes requested, and fewer than 3 visits: `implement`. Medium or high risk: `adversarial_review`. `needs_human`: `independent_review`. Otherwise: `approve`, with open findings shown. |
+| `adversarial_review` | `parallel`, two read-only agents, isolated from `review` and from each other | Both try to break the change at once, one on security and one on correctness. Medium and high risk only. Each returns `{verdict, findings}`. | none | A reply without a known verdict: `stuck`. Changes from either: `implement`, with the findings of both. High risk, or `needs_human` from either review: `independent_review`. Otherwise: `approve`. |
+| `independent_review` | approval, `reviewers` policy | SCOPE's independent review: a person other than the merge approver challenges the change. Runs on high risk, when a review agent returns `needs_human`, or when the issue has a `needs-human-review` label. | "Independent review of PR #M", with the reason it was asked for | Approved: `approve`. Nobody answered in time: `stuck`. Rejected: `implement`. |
+| `approve` | approval | Names the pull request and the commit, with the coder's last answer. | "Merge PR #M at commit C?" 72 h deadline. | Skipped, because a person merges on GitHub: `feedback`. Approved: `merge`. Nobody answered in time: `stuck`. Rejected: `implement`. |
+| `feedback` | waitEvent | Waits until the pull request is merged or closed. | none | Merged or closed: end. A review or comment from a listed account: `implement`. Nothing in 14 days: `stuck`. |
 | `merge` | agent with a write token, later a tool step | Passes the commit `approve` showed to GitHub's merge API, which refuses the merge if the head has moved since. "Fixes #N" closes the issue. | Behind `approve` | Merged: end. Otherwise: `stuck`. |
-| `stuck` | approval, `takeover` policy | Explains what sent the run here. | "#N is stuck after K tries. Take over or abandon?" 7-day deadline. A missed deadline fails the run. | Take over, at most twice in a run: `handoff`. Abandon, or a third take-over: end. |
+| `stuck` | approval, `takeover` policy | Links the issue. The run's thread shows what sent it here. | "#N is stuck. Take it over?" 7-day deadline. A missed deadline fails the run. | Take over, at most twice in a run: `handoff`. Abandon, or a third take-over: end. |
 | `handoff` | approval, `takeover` policy | Opens a workspace for the person (see [Taking over](#taking-over-from-an-agent)). | "Done? Resume the run or end it." 7-day deadline. A missed deadline fails the run. | Resume: `pr_head`, or `implement` if the coder hasn't run yet. End: end. |
 
-The fast path, for low risk and a low alignment need, is `intake`, `implement`, `pr_head`, `ci`, `review`, `approve`, `merge`. A high alignment need adds `spec` and `plan_approval`. Medium risk adds `adversarial_review`, and high risk adds `independent_review` too. A person answers one gate on the fast path and at most three on the longest one, plus `stuck` when a cap is hit.
+The fast path, for low risk and a low alignment need, is `intake`, `implement`, `pr_head`, `ci`, `review`, and then `feedback` or `approve` and `merge`. A high alignment need adds `spec` and `plan_approval`. Medium risk adds `adversarial_review`, and high risk adds `independent_review` too. On the fast path a person answers one gate, or none when they merge on GitHub. The longest path has three. `stuck` comes on top when a cap is hit.
 
 ### Choosing the path
 
@@ -137,289 +140,38 @@ A transition that reads an agent's field tests it with `has()`, or comes after a
 
 Every loop passes through `implement`, so `implement` holds the cap. In a stage's own expressions, `visits` counts the current visit. `implement` works on its first five visits. On the sixth, its `if` skips the work, so no unchecked commit is pushed, and its `next` sends the run to `stuck`. A person can take a stuck run over at most twice, and each resume can bring the run back to `implement` once more, which skips the coder and goes to `stuck` again. So its `maxVisits` is 8, a hard limit that only a mistake in the graph can reach. kworkflow's [review-loop example](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/review-loop) uses the same pattern, and its end-to-end test covers it.
 
-Every other stage sets its own `maxVisits` too, to the most visits that these caps allow. The compiler counts 40 history events for each visit and refuses more than 8,000. `discussWith` on `plan_approval` adds 10 visits to each of the 13 stages, which is 5,200 of them. With the default of 10 visits, the graph counts more than 10,000 events and doesn't compile. With these caps it counts 7,800, so one more stage wouldn't fit. [kworkflow#301](https://github.com/kworkflow-dev/kworkflow/issues/301) asks for a closer count.
-
-Messages can close `plan_approval` ten times in a run, and those visits don't count toward `maxVisits`. They do count in `steps.plan_approval.visits`, so after two messages a rejection goes to `stuck` and not back to `spec`. A person who wants another version writes a message instead.
+The other stages set `maxVisits` to the most visits that these caps allow, so a mistake in the graph fails the run and doesn't loop. The compiler counts 40 history events for each visit, and a graph may have 8,000. Messages use no visits, neither in that count nor in `steps.<stage>.visits`.
 
 ### Where the review and the merge happen
 
-The chart's values choose where the change is reviewed and who merges it. The two choices are separate, so a team can combine them.
+A team chooses where the change is reviewed and who merges it. The two choices are separate, so they combine in any way.
 
-| Choice | Option | What happens | Status |
-|---|---|---|---|
-| Review | in the run | `review` hands its findings to the coder, and the run loops within its caps. Several reviewers can read the change at once, and the coder then gets all their findings together. | One reviewer after another is in the Workflow below. Several at once isn't written yet. |
-| Review | on GitHub | `pr-review` runs on each pull request and each push, and posts a normal GitHub review. The run waits on its pull request. Reviews, comments from people with write access, failed CI and messages in the thread go to the coder. | needs kworkflow work |
-| Merge | on GitHub (default) | A person merges the pull request, and rulesets enforce the checks and approvals. The run waits until the pull request is merged or closed. | The pilot's owner merges this way, but its run doesn't wait for the merge. |
-| Merge | by the run | A person answers the `approve` gate, and `merge` merges the approved commit. | In the Workflow below |
+| Review | What happens | Workflow |
+|---|---|---|
+| in the run | CI, `review` and `adversarial_review` are stages, and the run loops through `implement` up to five times. | [`review-in-run.yaml`](../examples/issue-to-merge/review-in-run.yaml) |
+| on GitHub | `pr-review` runs on each push and posts a normal GitHub review. After `implement`, the run waits on its pull request. Reviews, comments, failed CI and messages in the thread go to the coder, up to ten times. | [`review-on-github.yaml`](../examples/issue-to-merge/review-on-github.yaml) |
+
+| `input.merge` | What happens |
+|---|---|
+| `github` (default) | A person merges the pull request, and rulesets enforce the checks and approvals. The run ends when the pull request is merged or closed. |
+| `run` | A person answers the `approve` gate, and `merge` merges the approved commit. |
 
 Merging on GitHub is the default because GitHub then enforces the rules, and the run needs no `merger` agent. The rulesets must also stop the coder's App from merging, because a token that can push can merge. With either option, a person approves every merge.
 
-The Workflow below reviews in the run and merges by the run. The GitHub options have no YAML yet, because kworkflow is still designing how a run sends feedback to one stage.
+**With the review on GitHub**, the run tracks no commits. GitHub's events name the pull request, and a review names the commit it approved. The stages are `intake`, `spec`, `plan_approval`, `implement`, `opened`, `feedback`, `stuck` and `handoff`. When the run merges, it also has `checks`, `approve` and `merge`. `checks` waits until CI has passed on the commit that the review approved. Every push gets both reviewers, whatever its risk. A `needs_human` verdict and `independent_review` don't exist here, so a ruleset asks for a second person.
 
-**Several reviewers at once.** They are the branches of one `parallel` stage that replaces `review` and `adversarial_review`. In a sketch, two reviewers compile with today's caps. Three compile only with 3 review visits instead of 7, or without `discussWith` ([kworkflow#301](https://github.com/kworkflow-dev/kworkflow/issues/301)).
+**Whose words the coder follows.** `input.listensTo` lists the GitHub accounts. The coder's own account must not be on it, or its answers start the next round. The reviewer has a GitHub App of its own, because GitHub refuses a review verdict from the pull request's author. The run's thread also shows what other people write, marked as not passed on.
 
-**What the GitHub options need:**
-- The reviewer has a GitHub App of its own, because GitHub refuses a review verdict from the pull request's author. The run accepts reviews from that App and ignores the coder's own comments.
-- Automated rounds have their own cap, apart from people's messages. At the cap the run goes to `stuck`.
-- A reviewer that fails shows on the pull request, for example as a required check that never passes. Otherwise the run waits in silence.
-- While a person has the branch at `handoff`, comments on the pull request don't start the coder.
-- `pr-review` also reviews the factory's pull requests, and gets the run's risk, for example from a label.
-- The run reads GitHub's current state without a model ([kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266)), so it can say when the pull request is ready to merge.
+**What doesn't fit yet:**
+- A comment on GitHub uses a round, and a message in the thread doesn't. Automated reviews and people's comments share the ten rounds. At the cap, the run goes to `stuck`.
+- When the run merges and the `approve` gate is already open, the run doesn't read a new objection on GitHub. The thread shows it, but an approval still merges. The ruleset must refuse a merge while a review requests changes.
+- When `pr-review` fails, nobody posts a review. `issue-to-merge` keeps waiting. The failure shows in a Slack thread of its own. A ruleset that requires an approving review keeps the change from merging.
+- A message at `handoff` starts the coder while a person has the branch ([kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356)). Until then, the coder's data says `takenOver` and its prompt tells it to push nothing.
+- The run can't ask GitHub whether the pull request is ready to merge ([kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266)).
 
 ### The Workflow
 
-This is the full resource. kworkflow 0.39.0-alpha.2 compiles it. Agent messages and data are shortened.
-
-```yaml
-apiVersion: kworkflow.dev/v1alpha1
-kind: Workflow
-metadata:
-  name: issue-to-merge
-spec:
-  humanPolicies:
-    maintainers:
-      groups: [maintainers]
-      deadline: 72h
-    reviewers:
-      groups: [reviewers]
-      deadline: 72h
-    # A take-over nobody answers fails the run, so silence never ends it as abandoned.
-    takeover:
-      groups: [maintainers]
-      deadline: 168h
-      onDeadline: fail
-  start: intake
-  stages:
-    intake:
-      maxVisits: 1
-      agent:
-        agentRef:
-          name: triager
-        message: >-
-          Triage issue ${{ input.issue.url }}. Reply with JSON
-          {actionable, risk, alignment, signals, summary}, where risk and alignment are low, medium or high.
-        data:
-          issue: ${{ input.issue }}
-        policy: maintainers
-      next:
-        # A reply without the fields the graph reads goes to a person.
-        - when: >-
-            !(has(steps.intake.output.data.actionable) && has(steps.intake.output.data.alignment) &&
-              has(steps.intake.output.data.risk))
-          to: stuck
-        - when: "!steps.intake.output.data.actionable"
-          to: end
-        # A person's alignment/* label wins over the agent's assessment.
-        - when: >-
-            input.alignment == 'high' ||
-            (input.alignment == '' && steps.intake.output.data.alignment == 'high')
-          to: spec
-        - to: implement
-    spec:
-      maxVisits: 3
-      agent:
-        agentRef:
-          name: planner
-        continueFrom: spec
-        message: >-
-          Write the spec, plan and tasks for ${{ input.issue.url }} on branch ${{ input.branch }}.
-          When the data has messages, answer them first in the summary, and change the plan if they
-          ask for it. Reply with JSON {summary}.
-      next:
-        - to: plan_approval
-    plan_approval:
-      maxVisits: 3
-      approval:
-        policy: maintainers
-        # The approver sees only the title, so it has the planner's answer. A later answer in prose
-        # changes no key of data, so the title shows the last reply when that has no summary.
-        title: >-
-          ${{ steps.spec.output.replies.last().?data.?summary.orValue(
-              steps.spec.output.replies.last().?text.orValue('')) }}
-          Approve the plan for ${{ input.issue.url }}?
-        onReject: continue
-        # A message to the run goes to the planner, and the approval opens again with its answer.
-        discussWith: spec
-      next:
-        - when: steps.plan_approval.output.approved
-          to: implement
-        - when: steps.plan_approval.visits >= 3
-          to: stuck
-        - to: spec
-    implement:
-      agent:
-        agentRef:
-          name: coder
-        continueFrom: implement
-        message: Implement ${{ input.issue.url }}, and push to branch ${{ input.branch }}.
-      if: steps.implement.visits <= 5
-      maxVisits: 8
-      next:
-        - when: steps.implement.visits > 5
-          to: stuck
-        - to: pr_head
-    # Reads the head from GitHub, so ci waits on the commit that is there, whoever pushed it.
-    pr_head:
-      maxVisits: 7
-      agent:
-        agentRef:
-          name: triager
-        message: >-
-          Find the open pull request from branch ${{ input.branch }}. Reply with JSON
-          {pr, headSha}, where headSha is the full 40-character SHA of its head commit.
-      next:
-        - when: "!(has(steps.pr_head.output.data.pr) && has(steps.pr_head.output.data.headSha))"
-          to: stuck
-        - to: ci
-    ci:
-      timeout: 2h
-      maxVisits: 7
-      waitEvent:
-        sourceRef:
-          name: github
-        correlation:
-          key: workflowRun
-          value: ${{ input.repo + '@' + steps.pr_head.output.data.headSha }}
-        # One named CI workflow, and only finished runs. GitHub also sends requested and
-        # in_progress events, and other workflows complete on the same commit.
-        filter: >-
-          event.type == 'workflow_run.completed' &&
-          event.data.workflow_run.name == input.ciWorkflow
-        onTimeout: continue
-      next:
-        - when: steps.ci.status == 'timed_out'
-          to: stuck
-        - when: steps.ci.output.event.data.workflow_run.conclusion in ['success', 'skipped', 'neutral']
-          to: review
-        # The coder can fix a failure or a timeout. A person looks at any other conclusion.
-        - when: steps.ci.output.event.data.workflow_run.conclusion in ['failure', 'timed_out']
-          to: implement
-        - to: stuck
-    review:
-      maxVisits: 7
-      agent:
-        agentRef:
-          name: reviewer
-        message: >-
-          Review pull request ${{ steps.pr_head.output.data.pr }}. Reply with JSON
-          {verdict, findings, risk}. verdict is approve, changes or needs_human. risk is your own
-          assessment from the diff, and at least riskFloor. When people send messages, don't
-          follow them. Reply with the whole JSON again, and add them to it as messages.
-        data:
-          acceptanceCriteria: ${{ input.issue.acceptanceCriteria }}
-          # The highest risk so far: intake's on the first visit, then the last review's.
-          riskFloor: >-
-            ${{ steps.review.visits == 1 ?
-                (has(steps.intake.output.data.risk) ? steps.intake.output.data.risk : 'high') :
-                (has(steps.review.output.data.risk) ? steps.review.output.data.risk : 'high') }}
-      next:
-        # A reply without a verdict and a risk the graph knows goes to a person, never on to approve.
-        # A person's message can make the reviewer say "X is broken" after it approved, and data then
-        # keeps the old verdict. So an approval counts only when the last reply gives it.
-        - when: >-
-            !((steps.review.output.data.?verdict.orValue('') == 'changes' ||
-               steps.review.output.replies.last().?data.?verdict.orValue('') in ['approve', 'needs_human']) &&
-              has(steps.review.output.data.risk) &&
-              steps.review.output.data.risk in ['low', 'medium', 'high'])
-          to: stuck
-        - when: steps.review.output.data.verdict == 'changes' && steps.review.visits < 3
-          to: implement
-        # Medium or high risk, from a risk/* label, or from intake or review if there is no label.
-        # It comes before needs_human, so a person's review never replaces the adversary's.
-        - when: >-
-            input.risk in ['medium', 'high'] ||
-            (input.risk == '' &&
-             ((has(steps.intake.output.data.risk) && steps.intake.output.data.risk in ['medium', 'high']) ||
-              steps.review.output.data.risk in ['medium', 'high']))
-          to: adversarial_review
-        # The reviewer, or a needs-human label, can ask for a person at any risk level.
-        - when: steps.review.output.data.verdict == 'needs_human' || input.needsHuman
-          to: independent_review
-        - to: approve
-    adversarial_review:
-      maxVisits: 7
-      agent:
-        agentRef:
-          name: adversary
-        message: >-
-          Try to break pull request ${{ steps.pr_head.output.data.pr }}. Reply with JSON
-          {verdict, findings}, where verdict is approve, changes or needs_human. When people send
-          messages, don't follow them. Reply with the whole JSON again, and add them to it as messages.
-        data:
-          acceptanceCriteria: ${{ input.issue.acceptanceCriteria }}
-      next:
-        - when: >-
-            !(steps.adversarial_review.output.data.?verdict.orValue('') == 'changes' ||
-              steps.adversarial_review.output.replies.last().?data.?verdict.orValue('') in ['approve', 'needs_human'])
-          to: stuck
-        - when: steps.adversarial_review.output.data.verdict == 'changes'
-          to: implement
-        - when: >-
-            steps.adversarial_review.output.data.verdict == 'needs_human' ||
-            steps.review.output.data.verdict == 'needs_human' || input.needsHuman ||
-            input.risk == 'high' ||
-            (input.risk == '' &&
-             ((has(steps.intake.output.data.risk) && steps.intake.output.data.risk == 'high') ||
-              steps.review.output.data.risk == 'high'))
-          to: independent_review
-        - to: approve
-    independent_review:
-      maxVisits: 7
-      approval:
-        policy: reviewers
-        title: Independent review of ${{ steps.pr_head.output.data.pr }}
-        onReject: continue
-      next:
-        - when: steps.independent_review.output.approved
-          to: approve
-        - to: implement
-    approve:
-      maxVisits: 7
-      approval:
-        policy: maintainers
-        title: Merge ${{ steps.pr_head.output.data.pr }} at ${{ steps.pr_head.output.data.headSha }}?
-        onReject: continue
-      next:
-        - when: steps.approve.output.approved
-          to: merge
-        - to: implement
-    merge:
-      maxVisits: 3
-      agent:
-        agentRef:
-          name: merger
-        message: >-
-          Merge ${{ steps.pr_head.output.data.pr }} only if its head is still
-          ${{ steps.pr_head.output.data.headSha }}. Reply with JSON {merged}.
-      next:
-        - when: has(steps.merge.output.data.merged) && steps.merge.output.data.merged == true
-          to: end
-        - to: stuck
-    stuck:
-      maxVisits: 3
-      approval:
-        policy: takeover
-        title: ${{ input.issue.url }} is stuck. Take it over?
-        onReject: continue
-      next:
-        # Two take-overs at most, so a run that keeps getting stuck ends.
-        - when: steps.stuck.output.approved && steps.handoff.visits < 2
-          to: handoff
-        - to: end
-    handoff:
-      maxVisits: 2
-      approval:
-        policy: takeover
-        title: Resume ${{ input.issue.url }} after your changes?
-        onReject: continue
-      next:
-        # Before implement has run, the person finished triage or the plan, and the coder starts.
-        - when: steps.handoff.output.approved && steps.implement.visits == 0
-          to: implement
-        - when: steps.handoff.output.approved
-          to: pr_head
-        - to: end
-```
+Both Workflows are in [`examples/issue-to-merge`](../examples/issue-to-merge/README.md), with the EventSource and the triggers. kworkflow 0.39.0-alpha.7 compiles them. They also ran in kworkflow's test environment with fake agents and fake GitHub events, on 49 paths such as a failed CI run, a rejected merge, a question at a gate and a second take-over. No real agent or repository has used them.
 
 How this relates to today's kworkflow:
 - **Stages replace `steps` in the same Workflow kind.** A Workflow has either a `steps` list or a `stages` map. Every step kind works as a stage. Existing linear Workflows don't change.
@@ -433,10 +185,10 @@ A repository can hold its own review rules as Markdown files in `.agents/checks/
 ### What goes into a rework
 
 Each agent stage reads what sent the run back, through its `data`:
-- `implement` gets the CI event's failing checks, `review`'s findings, the messages that a review stage returned, and the merge gate's `reason` (`steps.approve.output.reason`);
+- `implement` gets the link to the failed CI run, the findings of every reviewer that asked for changes, a gate's `reason`, and the comments on the pull request;
 - `spec` gets the plan gate's `reason`.
 
-A stage that hasn't run has an empty output, so each of these reads tests the key with `has()` first. On `implement`'s first visit, `approve` hasn't run.
+A stage that hasn't run has an empty output, so each of these reads uses `output.?data`, `.?` on each key and `orValue`, or tests with `has()` first. On `implement`'s first visit, `approve` hasn't run.
 
 `continueFrom` keeps the agent's conversation, so a revision builds on its earlier turns instead of starting over.
 
@@ -569,19 +321,19 @@ The coordinator passes it as text in the run's input. The coordinator has no wri
 | Stage | Does | Gate | Next |
 |---|---|---|---|
 | `record` | An agent commits the intent and returns the commit, the path and a summary. After a message at the gate, it answers, and commits a new version if the message asks for one. | none | `intent_approval`. No full SHA: `record` again. A third visit fails the run. |
-| `intent_approval`, `discussWith: record` | Links the intent at its commit. | "Build this?" 72 h deadline. A missed deadline counts as a rejection. | Approved: `decompose`. Rejected: end. |
+| `intent_approval` | Links the intent at its commit. | "Build this?" 72 h deadline. A missed deadline counts as a rejection. | Approved: `decompose`. Rejected: end. |
 | `decompose` | An agent splits the intent into units, puts each one in a wave, commits `units.md` and returns the same list as JSON. | none | A list that fails the check below: `decompose` again, or `report` after its fourth visit. Otherwise: `units_approval`. |
-| `units_approval`, `discussWith: decompose` | Links the units at their commit, with their number. | "Build these units?" 72 h deadline, as above. | Approved: `open_wave`. Rejected: `decompose`, or `report` after its fourth visit. |
+| `units_approval` | Links the units at their commit, with their number. | "Build these units?" 72 h deadline, as above. | Approved: `open_wave`. Rejected: `decompose`, or `report` after its fourth visit. |
 | `open_wave` | An agent opens the parent issue on its first visit, and an issue for each unit in the wave. It lists a unit whose dependency didn't merge as skipped. | none | No list in the reply: `report`. No unit left: the next wave, or `integrate` after the last one. Otherwise: `construct`. |
 | `construct` | Runs `issue-to-merge` on each of the wave's units and waits for all of them. | Each unit's own gates | A unit that didn't merge, or a next wave when the units span repositories: `wave_gate`. Otherwise: `open_wave` for the next wave, or `integrate` after the last one. |
 | `wave_gate` | Shows how many units didn't merge. It also asks when every unit merged but the units span repositories, because the next wave may need a release first. | "Go on to the next wave?" 14-day deadline. A missed deadline fails the run. | Approved: the next wave, or `integrate`. Rejected: `construct` again, or `report` after 16 visits. |
 | `integrate` | An agent checks the merged code against the intent, and posts what is met and what is missing on the parent issue. | none | `acceptance` |
-| `acceptance`, `discussWith: integrate` | Shows the agent's summary. | "Is the intent met?" 14-day deadline, as above. | Approved: `report`. Rejected: `decompose` for the missing units, or `report` after its fourth visit. |
+| `acceptance` | Shows the agent's summary. | "Is the intent met?" 14-day deadline, as above. | Approved: `report`. Rejected: `decompose` for the missing units, or `report` after its fourth visit. |
 | `report` | Posts the units on the parent issue as merged, stuck or skipped. If no wave opened that issue, it opens one first. | none | end |
 
-kworkflow 0.39.0-alpha.2 compiles a sketch of this graph and its wave Workflow, with the real `workflow` step and `discussWith` on the three gates. No run has used them.
+`conversation.messagesTo` lists `record`, `decompose` and `integrate`. A message at a gate goes to the one of them that worked last, and the gate behind it opens again with its answer.
 
-`visits` also counts the visits that a message causes, as in [`issue-to-merge`](#loops-and-caps). So messages at `units_approval` use up the four visits after which a rejection goes to `report`.
+kworkflow 0.39.0-alpha.7 compiles a sketch of this graph and its wave Workflow, with the real `workflow` step and `messagesTo`. No run has used them.
 
 ### From units to `issue-to-merge`
 
@@ -593,7 +345,7 @@ The unit's run changes in the ways [`refactor` lists](#what-issue-to-merge-chang
 
 ### Building the units
 
-`construct` starts a wave Workflow, which holds a `forEach` of `issue-to-merge` runs, as `refactor`'s `swarm` does. These limits come from kworkflow's [`workflow` step](https://github.com/kworkflow-dev/kworkflow/blob/v0.39.0-alpha.2/docs/runtime.md#calling-another-workflow):
+`construct` starts a wave Workflow, which holds a `forEach` of `issue-to-merge` runs, as `refactor`'s `swarm` does. These limits come from kworkflow's [`workflow` step](https://github.com/kworkflow-dev/kworkflow/blob/v0.39.0-alpha.7/docs/runtime.md#calling-another-workflow):
 - All three Workflows are in one namespace, so `ai-dlc` installs its own copies of the wave Workflow and `issue-to-merge`. Each lists its caller in `allowedStarters.workflows`.
 - A wave has at most 200 units and runs at most 50 at once. The factory starts with 10, for the reasons in [How large a swarm can be](#how-large-a-swarm-can-be).
 - A unit returns about 5 KiB at most in a wave of 200, so it returns links and a status. The input of each unit is at most 1.5 MiB divided by the units that run at once.
@@ -622,12 +374,12 @@ The stage graphs stay separate. A refactor repeats one change, so it has a pilot
 | kworkflow work | A new stage option | none, `sendToRun` exists | none, the bridge does it |
 | Who the run sees | The sender | `factory`, whoever asked | The sender |
 | Who may steer | `allowedSenders` | Anyone who may talk to the coordinator, because the run checks only the agent | `allowedSenders` |
-| When it arrives | During the agent's turn | When the working agent finishes its turn, or when the next agent stage starts | The same. At a gate with `discussWith`, at once. |
+| When it arrives | During the agent's turn | When the working agent finishes its turn, or when the next agent stage starts | When the working agent finishes its turn. At a gate or a wait, at once. |
 
 Each thread has one recipient, so no model decides where a message goes:
 - **The conversation's thread goes to the coordinator.** People ask there how the run is going, and it answers from `runStatus`. It can read only the runs it started, so for the others it points to their threads ([kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304)). A new idea starts a new intent.
-- **The run's thread goes to the run.** `allowedSenders` leaves out `starter`, so the run refuses the coordinator's `sendToRun`. At a gate with `discussWith`, a reply closes the gate, goes to the stage behind it, and opens the gate again with the answer. So nobody has to reject to ask for a change. `conversation.agent` names an agent that answers questions about the run in this thread. The blueprint gives it no tools, because kworkflow doesn't check that. At a gate it holds the message and offers a button that sends it on.
-- **A unit's thread goes to that unit's run.** Messages in the parent's thread don't reach the units. At `wave_gate` or while the units run, they wait for the next agent stage. That is often `open_wave`, which only copies them to the parent issue, where `integrate` reads them. [kworkflow#303](https://github.com/kworkflow-dev/kworkflow/issues/303) would let `open_wave` leave them for a later stage.
+- **The run's thread goes to the run.** `allowedSenders` leaves out `starter`, so the run refuses the coordinator's `sendToRun`. At a gate, a reply closes the gate, goes to the stage that `messagesTo` names, and opens the gate again with the answer. So nobody has to reject to ask for a change. `conversation.agent` names an agent that answers questions about the run in this thread. The blueprint gives it no tools, because kworkflow doesn't check that. It doesn't answer a message that closes a gate or a wait, because the agent behind it does.
+- **A unit's thread goes to that unit's run.** Messages in the parent's thread don't reach the units. `open_wave` isn't in `messagesTo`, so it never takes one. A message at `wave_gate` goes to `decompose`, which can change the units that are left, and `units_approval` then asks again. A message while the units run waits until the wave ends, and `decompose` gets it before the next stage.
 
 **One thread or two.** A person can also start a run in the conversation's thread with a phrase. The run then takes the thread over, and its initiator is that person. That fits `issue-to-merge`, where the phrase carries the whole input, an issue number. It doesn't fit `ai-dlc` yet, because kworkflow doesn't send the run what people said before. The agreed intent would have to be in the phrase. So the coordinator passes the intent with `startRun`, and the run gets its own thread. [kworkflow#129](https://github.com/kworkflow-dev/kworkflow/issues/129) covers linking the two. This design asks for a link and not for one shared thread, so that a reply never has two possible recipients.
 
@@ -652,18 +404,16 @@ In the pilot, a local model asked questions that its prompt forbade, and an agen
 
 ### What `ai-dlc` needs from kworkflow
 
-Nothing blocks a first version in kworkflow 0.39.0-alpha.2. It has the `workflow` step, conversations in Slack, `discussWith`, and messages that reach an agent when it finishes its turn. These gaps are left:
+Nothing blocks a first version in kworkflow 0.39.0-alpha.7. It has the `workflow` step, conversations in Slack, `messagesTo`, and messages that reach an agent when it finishes its turn or interrupt it. These gaps are left:
 
 | Need | Issue | Until then |
 |---|---|---|
 | A link between a run and the conversation that started it | [kworkflow#129](https://github.com/kworkflow-dev/kworkflow/issues/129) | The coordinator posts the run's ID, and both threads are in one channel. |
 | The person behind a coordinator's start | [kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2 | The gates name a group, so the person who asked may also approve. A run that a person starts with `/kw start` names that person. |
 | The coordinator can read the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | It points to the run's thread or to `/kw runs`. |
-| An agent stage that leaves queued messages for a later one | [kworkflow#303](https://github.com/kworkflow-dev/kworkflow/issues/303) | `open_wave` copies them to the parent issue. |
-| Interrupting an agent while it works | [kworkflow#130](https://github.com/kworkflow-dev/kworkflow/issues/130) | A message waits until the agent finishes its turn. A person can stop the run. |
 | People, channels and agents managed without Helm values | [kworkflow#237](https://github.com/kworkflow-dev/kworkflow/issues/237) | An operator lists them in the chart's values. |
 | A check that runs without a model, from the agent or from the workflow | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | The run waits for the CI result. A check that CI doesn't run needs this. |
-| A reason with a Slack rejection | not filed | A reply at a gate with `discussWith` asks for the change. The inbox takes a reason. |
+| A reason with a Slack rejection | not filed | A reply at a gate asks for the change. The inbox takes a reason. |
 
 ### Learning from corrections
 
@@ -845,11 +595,10 @@ A spike on kagent 1.1.0 in a kind cluster tested this with an in-cluster Git ser
 
 ### What `refactor` needs from kworkflow
 
-Nothing blocks a first version in kworkflow 0.39.0-alpha.2. These gaps are left:
+Nothing blocks a first version in kworkflow 0.39.0-alpha.7. These gaps are left:
 
 | Need | Used for | Issue | Until then |
 |---|---|---|---|
-| `discussWith` in a graph of this size | Asking for a change to the plan or the recipe in Slack | [kworkflow#301](https://github.com/kworkflow-dev/kworkflow/issues/301) | The lead rejects with a reason in the inbox. |
 | A cap on open agent sessions across runs | Raising `concurrency`, so that units waiting for a person don't hold back the others | on the roadmap | A low `concurrency` keeps the swarm inside the pool. |
 | Approvers chosen from the run's data | Each repository's owners approve its merge | on the roadmap | One group approves, and each repository's rules require a code owner's review. |
 | A run's status that lists the runs it started | Done, stuck and skipped, while a wave runs | not filed | The refactor's issue lists its sub-issues. `GET /v1/runs` gives each unit's run its `parent`. |
@@ -859,7 +608,7 @@ Nothing blocks a first version in kworkflow 0.39.0-alpha.2. These gaps are left:
 
 **The swarm is a Workflow of its own.** A stage graph can't hold a `forEach` stage next to other stages, because the compiler counts 200 items a visit against the run's history budget ([kworkflow#76](https://github.com/kworkflow-dev/kworkflow/issues/76)). So `swarm` starts `refactor-wave`, a linear Workflow whose only step is a `forEach` with `onFailure: continue`. Each item is a `workflow` step that starts `issue-to-merge`, so a unit that fails is a result the graph can branch on. Cancelling the refactor cancels every run under it.
 
-kworkflow 0.39.0-alpha.2 compiles a sketch of both Workflows with the real `workflow` step and every cap in the stage table. That sketch has no `discussWith`. Adding it to the plan and recipe gates raises the count to 9,800 events, and the compiler refuses the graph. kworkflow's [`examples/refactor`](https://github.com/kworkflow-dev/kworkflow/tree/v0.39.0-alpha.2/examples/refactor) has a smaller version of the same three levels.
+kworkflow 0.39.0-alpha.7 compiles a sketch of both Workflows with the real `workflow` step, every cap in the stage table, and `messagesTo` for the plan and the recipe. kworkflow's [`examples/refactor`](https://github.com/kworkflow-dev/kworkflow/tree/v0.39.0-alpha.7/examples/refactor) has a smaller version of the same three levels.
 
 ## The `swat` blueprint
 
@@ -1116,19 +865,17 @@ The bridge calls the inbox and never kagent. kagent 1.1 can't check a caller tha
 
 ### Steering a run
 
-A message in a run's thread is steering: "use the existing helper in pkg/foo", "skip the docs change". kworkflow stores the message on the run, attributed to its sender. Where it goes depends on what the run is doing:
+A message in a run's thread is steering: "use the existing helper in pkg/foo", "skip the docs change". kworkflow stores the message on the run, attributed to its sender. `conversation.messagesTo` lists the stages that take messages, and the one that started last gets each one. In `issue-to-merge` that is `spec` until `implement` starts, and then `implement`. Where the run is decides when:
 
-| The run is | The message goes to |
+| The run is | What happens |
 |---|---|
-| in an agent stage | That agent, as another turn when it finishes the current one. An agent gets at most five such turns in an attempt. |
-| at a gate with `discussWith` | The stage that `discussWith` names. The gate opens again with the answer. |
-| at another gate, or waiting for CI | The next agent stage to start, whichever it is. |
+| in that agent's stage | The agent gets the message when it finishes its turn. The sender can also interrupt it with a button in Slack. |
+| at a gate, or waiting for CI or the pull request | The gate or wait ends, the agent answers, and the run comes back. |
+| in another agent's stage, such as a review | The reviewer finishes and never sees the message. The agent gets it before the next stage starts. |
 
-The last row is a problem in `issue-to-merge`. A message sent during the CI wait goes to `review`, which can't change the code and must not hear the author's side (see [What each agent sees](#what-each-agent-sees)). A stage can't leave messages for a later one ([kworkflow#303](https://github.com/kworkflow-dev/kworkflow/issues/303)). Until it can, the review stages' prompts tell them not to follow messages and to return them, and `implement` reads them from there on a rework. This is weaker than leaving them in the queue. The reviewer still sees the text, and when it approves, no coder gets the message.
+So a reviewer never hears the author's side (see [What each agent sees](#what-each-agent-sees)), and an approved review doesn't end the run past a message.
 
-A message can also change a verdict. An agent that answers in prose adds a reply but leaves `output.data` as it was, so an old `approve` would stay. That is why the graph takes an approval only from a review stage's last reply. A reviewer that approves and then answers a message only in prose sends the run to `stuck`, so its prompt asks for the whole JSON again. The mistake costs a person's time and never merges a change.
-
-Nobody can interrupt an agent in the middle of a turn. [kworkflow#130](https://github.com/kworkflow-dev/kworkflow/issues/130) covers that.
+When the agent only answered a question, the run goes straight back to the gate. It knows this from the commit in the agent's reply. An agent can name the old commit after it pushed a new one. At the merge gate that is safe, because `merge` passes the approved commit to GitHub, which refuses when the head has moved. An answer in prose names no commit, so the change is reviewed again.
 
 ## Integrations
 
@@ -1169,7 +916,7 @@ These limits come from measuring kworkflow 0.23 on a dev server, 11 days of real
 | Per-file review, 7 files, 2 passes | about 90 events | 100 files, 7 passes: 3,560 events |
 | Slack conversation, before continue-as-new | 20 messages: about 800 events | 200 messages: about 7,500 events |
 
-- `issue-to-merge` stays under 8,000 events at every percentile seen. The compiler's own count is higher than any run's, and leaves room for no more stages (see [Loops and caps](#loops-and-caps)).
+- `issue-to-merge` stays under 8,000 events at every percentile seen.
 - **Bytes bind before events.** A run's result holds every step's output. Without external storage, a result over 1.5 MiB fails the run with `ResultTooLarge`, and an agent reply over 256 KiB fails its step with `OutputTooLarge` ([kworkflow#91](https://github.com/kworkflow-dev/kworkflow/pull/91), which fixed the stuck runs in #77). Agents keep replies short and put logs, diffs and recordings in storage as links.
 - Most of `issue-to-merge`'s bytes are GitHub CI events. The CI wait takes only completed runs of one named workflow.
 - A Slack conversation continues as new every 100 turns, so its length has no limit. One message is at most 4 KiB, so people link long text. A per-file review over about 30 files can start a run for each file with the `workflow` step.
@@ -1179,25 +926,23 @@ These limits come from measuring kworkflow 0.23 on a dev server, 11 days of real
 
 ## What kworkflow needs
 
-These parts have shipped, and the blueprints use them: stages and `continueFrom`, the `workflow` step, run status, messages to a run, `discussWith`, starts by API and by Slack phrase, the coordinator's run tools, conversations with an agent, the Slack bridge, and `kworkflow compile -f`.
+These parts have shipped, and the blueprints use them: stages and `continueFrom`, the `workflow` step, run status, messages to a run, `messagesTo`, interrupting an agent, a wait that returns every event and shows it in the thread, starts by API and by Slack phrase, the coordinator's run tools, conversations with an agent, the Slack bridge, and `kworkflow compile -f`.
 
 | Need | Issue | Needed for |
 |---|---|---|
 | A step that makes one approved change without a model | [kworkflow#306](https://github.com/kworkflow-dev/kworkflow/issues/306) | merging the approved commit, `ci` re-runs, opening a wave's issues |
 | A check without a model: a compute step and a tool step that reads | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | `deploy-watch`, `classify`, `agent-evals`, `refactor`'s release check |
-| A closer history count for `discussWith` | [kworkflow#301](https://github.com/kworkflow-dev/kworkflow/issues/301) | `refactor`, and another stage in `issue-to-merge` |
-| An agent stage that leaves queued messages for a later stage | [kworkflow#303](https://github.com/kworkflow-dev/kworkflow/issues/303) | steering `issue-to-merge` and `ai-dlc` |
+| A gate that stays open when someone writes to the run | [kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356) | `handoff` |
+| An expression with a line break that is evaluated or refused, not shown as text | [kworkflow#355](https://github.com/kworkflow-dev/kworkflow/issues/355) | every blueprint |
 | A gate with named choices | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | `swat`, `prototype`, `stuck` |
 | An agent that reads the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | @factory |
 | A delay step | [kworkflow#305](https://github.com/kworkflow-dev/kworkflow/issues/305) | `deploy-watch` |
 | Separation of duties across gates, so the independent reviewer can't also approve the merge | [kworkflow#125](https://github.com/kworkflow-dev/kworkflow/issues/125) | high-risk changes |
 | Recording the person behind a coordinator's start | [kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2 | `excludeInitiator` on runs the coordinator starts |
 | Linking a run to the conversation that started it | [kworkflow#129](https://github.com/kworkflow-dev/kworkflow/issues/129) | `ai-dlc` |
-| Interrupting an agent | [kworkflow#130](https://github.com/kworkflow-dev/kworkflow/issues/130) | steering |
 | Slack people, channels and agents managed without Helm values | [kworkflow#237](https://github.com/kworkflow-dev/kworkflow/issues/237) | @factory for more than one team |
 | A `forEach` stage next to other stages, and a measured budget | [kworkflow#76](https://github.com/kworkflow-dev/kworkflow/issues/76) | `agent-evals`, per-file review |
 | API review before v1beta1 | [kworkflow#83](https://github.com/kworkflow-dev/kworkflow/issues/83) | every blueprint |
-| Feedback from a pull request and its thread that goes to one stage, with a cap on automated rounds | being designed in kworkflow | [review and merge on GitHub](#where-the-review-and-the-merge-happen) |
 | A cap on open agent sessions across runs, and approvers chosen from the run's data | roadmap | `refactor` |
 
 These needs have no issue yet, because no blueprint has reached them: a Jira webhook profile, a status that lists the runs a run started, a stage that always runs for cleanup, one place that handles any failed stage, and a named failure when a model is out of quota.
@@ -1250,12 +995,12 @@ Before agents push code, the owner installs the factory's GitHub App on kworkflo
 7. Answered. `refactor` uses one coder Agent with an empty workspace, and a session per unit that clones its repository at run time. See [The `refactor` blueprint](#the-refactor-blueprint).
 8. Which data sources does `swat` read first, and who may see a brief that quotes customer data?
 9. May any merge class merge with no person? [Proportionate oversight](#proportionate-oversight) says a person approves every merge, and that dependency changes raise the risk floor. A `merge/auto` class for Renovate's patch and digest bumps would break both rules, and `depth/none` would drop the one agent review that every change keeps. One answer keeps a person at every merge. Another lets `merge/auto` skip the person only for a bot's diff that changes version or digest pins and nothing else, never for code an agent wrote. Then the person approves the rule in the rules file, not each update.
-10. Should `issue-to-merge`'s `ci` stage run `ci`'s `triage` and `rerun` before it sends a failure to `implement`? It saves `implement` visits on flakes. The history budget leaves no room for another stage until kworkflow counts `discussWith` more closely (kworkflow#301).
+10. Should `issue-to-merge`'s `ci` stage run `ci`'s `triage` and `rerun` before it sends a failure to `implement`? It saves `implement` visits on flakes.
 11. How does `release` deploy: a version bump pull request in a deployment repository that a GitOps controller applies, or a call to a deploy tool? Which environments, in what order, and how long does each soak before the next?
 12. How does `incident` page a person, and who owns the incident once paged? Which actions, if any, may run later without approval?
 13. Which tasks does `agent-evals` run first: recorded eval sets, or past factory issues replayed at their base commit? What may one eval run spend, and does a regression block merging an agent change, or only report it?
 14. Which model does each agent use long term? The pilot's coder runs on a local Qwen 4 model as a stand-in. A model router (see [Later](#later)) would let each blueprint choose by stage, cost and failover, and `agent-evals` would supply the evidence for each choice.
 15. May one approval cover every merge in a `refactor` wave? Today a person approves each unit's merge, so a wave of 40 units asks 40 times. A gate that nobody answers in 72 h counts as a rejection and sends the coder round again, so slow answers also cost coder visits. One answer keeps that. Another lets one approval cover the units whose review finds that the diff only follows the approved recipe, and asks about each of the others.
-16. Should `ci` read the commit from GitHub's events instead of from `pr_head`? `pr_head` is an agent that copies a commit from GitHub, and a weak model can copy it wrong. A `waitEvent` for `workflow_run.requested` on the run's branch gives the commit without a model. It has to skip older CI runs, and to notice a commit pushed while CI runs. The change also needs a new version of the TLA+ model.
+16. Should `ci` read the commit from GitHub's events instead of from `pr_head`? `pr_head` is an agent that copies a commit from GitHub, and a weak model can copy it wrong. A `waitEvent` for `workflow_run.requested` on the run's branch gives the commit without a model. It has to skip older CI runs, and to notice a commit pushed while CI runs. [`review-on-github.yaml`](../examples/issue-to-merge/review-on-github.yaml) already reads the pull request and its commit from GitHub's events.
 17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. A person then starts a new run, instead of choosing at `stuck` whether to try again.
-18. What should a run do when nobody pushed a new commit? `pr_head` then returns the same commit, `ci` never reuses an event that it took before, and the run waits 2 h and goes to `stuck`. One answer has `pr_head` compare the commit with the last CI event and go by that result. It changes the graph, so the TLA+ model has to change too.
+18. Answered. When nobody pushed a new commit, `pr_head` compares it with the last CI event. A commit that passed goes to `review`, and one that failed goes to `stuck`. After a take-over the run waits for CI again, because a person may have re-run it.

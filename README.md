@@ -6,11 +6,12 @@ Each blueprint is a Helm chart in an OCI registry. It installs the workflows and
 part of the lifecycle. The first, `issue-to-merge`, takes a ready issue to a merged pull request.
 
 The project is at the design stage, and no chart exists yet. The design is in
-[docs/design.md](docs/design.md).
+[docs/design.md](docs/design.md), and [examples/issue-to-merge](examples/issue-to-merge/README.md) has the first
+Workflows.
 
 | Blueprint | Does | Status |
 |---|---|---|
-| `issue-to-merge` | Takes an issue to a merged pull request. A first cut is the pilot. | designed, pilot run once |
+| `issue-to-merge` | Takes an issue to a merged pull request. A first cut is the pilot. | [two example Workflows](examples/issue-to-merge/README.md), pilot run once |
 | `pr-review` | Classifies a pull request's review depth and merge class, reviews it, and replies in its conversation. | rollout step 1 |
 | `ci` | Tells a flaky CI failure from a real one, re-runs a flaky check once, and reports. | rollout step 1 |
 | `ai-dlc` | Turns a Slack conversation into an approved intent, then builds its units of work. | designed, rollout step 4 |

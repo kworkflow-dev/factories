@@ -1,0 +1,461 @@
+# issue-to-merge with the review inside the run. CI, a reviewer and, for a riskier change, two
+# adversaries at once check each commit. Their findings go back to the coder, up to five rounds.
+#
+# Edit the trigger's input at the end of this file. merge says who merges.
+apiVersion: kworkflow.dev/v1alpha1
+kind: Workflow
+metadata:
+  name: issue-to-merge
+spec:
+  humanPolicies:
+    maintainers:
+      groups: [maintainers]
+      deadline: 72h
+    reviewers:
+      groups: [reviewers]
+      deadline: 72h
+    # A take-over nobody answers fails the run, so silence never ends it as abandoned.
+    takeover:
+      groups: [maintainers]
+      deadline: 168h
+      onDeadline: fail
+  conversation:
+    title: ${{ input.issue.url }}
+    checklist: [spec, plan_approval, implement, ci, review, adversarial_review, approve, feedback]
+    allowedSenders:
+      policies: [maintainers]
+    # Only these stages take people's messages. The one that started last gets each message, so no
+    # reviewer ever sees one.
+    messagesTo: [spec, implement]
+  start: intake
+  stages:
+    intake:
+      description: Read the issue
+      maxVisits: 1
+      agent:
+        agentRef:
+          name: triager
+        message: >-
+          Triage issue ${{ input.issue.url }}. Reply with JSON
+          {actionable, risk, alignment, signals, summary}, where risk and alignment are low, medium or high.
+        policy: maintainers
+      next:
+        # A reply without the fields the graph reads goes to a person.
+        - when: >-
+            !(steps.intake.output.?data.?actionable.orValue('') in [true, false] &&
+            steps.intake.output.?data.?alignment.orValue('') in ['low', 'medium', 'high'] &&
+            steps.intake.output.?data.?risk.orValue('') in ['low', 'medium', 'high'])
+          to: stuck
+        - when: "!steps.intake.output.data.actionable"
+          to: end
+        - when: >-
+            input.alignment == 'high' ||
+            (input.alignment == '' && steps.intake.output.data.alignment == 'high')
+          to: spec
+        - to: implement
+    spec:
+      description: Plan the change
+      maxVisits: 3
+      agent:
+        agentRef:
+          name: planner
+        continueFrom: spec
+        message: >-
+          Write the spec, plan and tasks for ${{ input.issue.url }} on branch ${{ input.branch }}, and
+          open a draft pull request. When the data has messages, answer them first in the summary, and
+          change the plan if they ask for it. When takenOver is true, only answer, and push nothing. Reply
+          with JSON {summary}.
+        data:
+          # A person has the branch. Someone wrote in the thread, and gets an answer but no commit.
+          takenOver: ${{ steps.handoff.status == 'replied' }}
+          rejected: ${{ steps.plan_approval.output.?reason.orValue('') }}
+        policy: maintainers
+      next:
+        # A message that comes with the end of the run still reaches the planner. The run then ends.
+        - when: >-
+            steps.stuck.status == 'rejected' || steps.handoff.status == 'rejected'
+          to: end
+        # A message closed this gate. Ask again.
+        - when: steps.stuck.status == 'replied'
+          to: stuck
+        - when: steps.handoff.status == 'replied'
+          to: handoff
+        - to: plan_approval
+    plan_approval:
+      description: Approve the plan
+      maxVisits: 3
+      approval:
+        policy: maintainers
+        # The approver sees only the title. An answer in prose changes no key of data, so the title
+        # shows the last reply when that has no summary.
+        title: >-
+          ${{ steps.spec.output.replies.last().?data.?summary.orValue(
+          steps.spec.output.replies.last().?text.orValue('')) }}
+          Approve the plan for ${{ input.issue.url }}?
+        onReject: continue
+      next:
+        - when: steps.plan_approval.output.approved
+          to: implement
+        # Nobody answered in time, which is no reason for more work.
+        - when: steps.plan_approval.output.?timedOut.orValue(false)
+          to: stuck
+        - when: steps.plan_approval.visits >= 3
+          to: stuck
+        - to: spec
+    implement:
+      description: Write the change
+      # The sixth visit does no work and only sends the run to stuck. A visit for a message always works.
+      if: steps.implement.visits <= 5
+      maxVisits: 8
+      timeout: 4h
+      agent:
+        agentRef:
+          name: coder
+        continueFrom: implement
+        message: >-
+          Implement ${{ input.issue.url }}. Push to branch ${{ input.branch }}, and open its pull request
+          or mark it ready for review. If the data has findings, reasons or comments, work through all of
+          them. Skip what an earlier round already fixed. Answer each comment at its link. When the data has
+          messages, do what they ask or answer them. When takenOver is true, only answer, and push nothing.
+          Reply with JSON {sha, answer}, where sha is the full SHA of your latest commit and answer is your
+          answer to the messages.
+        data:
+          # A person has the branch. Someone wrote in the thread, and gets an answer but no commit.
+          takenOver: ${{ steps.handoff.status == 'replied' }}
+          ci: >-
+            ${{ steps.ci.output.events.last().?data.workflow_run.conclusion.orValue('') in ['failure', 'timed_out'] ?
+            steps.ci.output.events.last().value().data.workflow_run.html_url : '' }}
+          # Every reviewer that asked for changes, in one list.
+          findings: >-
+            ${{ [steps.review, steps.security, steps.correctness]
+            .filter(s, s.output.?data.?verdict.orValue('') == 'changes').map(s, s.output.text) }}
+          reasons: >-
+            ${{ [steps.independent_review, steps.approve].filter(s, s.status == 'rejected').map(s, s.output.?reason.orValue('')) }}
+          comments: >-
+            ${{ steps.feedback.output.events.map(e,
+            cel.bind(said, has(e.data.review) ? e.data.review : e.data.comment,
+            {'from': e.data.sender.login, 'text': said.?body.orValue(''), 'link': said.html_url})) }}
+        policy: maintainers
+      report: "${{ cel.bind(a, steps.implement.output.?data.?answer.orValue(''), type(a) == string ? a : '') }}"
+      next:
+        # A message that comes with the end of the run still reaches the coder. The run then ends.
+        - when: >-
+            steps.merge.output.?data.?merged.orValue(false) in [true, 'true'] ||
+            steps.stuck.status == 'rejected' || steps.handoff.status == 'rejected'
+          to: end
+        # A message closed this gate. Ask again.
+        - when: steps.stuck.status == 'replied'
+          to: stuck
+        - when: steps.handoff.status == 'replied'
+          to: handoff
+        - when: steps.implement.status == 'skipped'
+          to: stuck
+        # The coder only answered a question, so what was checked still stands. When it names the old
+        # commit but pushed a new one, merge refuses, because the pull request's head has moved.
+        - when: >-
+            steps.independent_review.status == 'replied' &&
+            steps.implement.output.replies.last().?data.?sha.orValue('') == steps.pr_head.output.data.headSha
+          to: independent_review
+        - when: >-
+            steps.approve.status == 'replied' &&
+            steps.implement.output.replies.last().?data.?sha.orValue('') == steps.pr_head.output.data.headSha
+          to: approve
+        - when: >-
+            steps.feedback.status == 'replied' &&
+            steps.implement.output.replies.last().?data.?sha.orValue('') == steps.pr_head.output.data.headSha
+          to: feedback
+        - to: pr_head
+    # Reads the head from GitHub, so ci waits on the commit that is there, whoever pushed it.
+    pr_head:
+      description: Find the commit
+      maxVisits: 7
+      agent:
+        agentRef:
+          name: triager
+        message: >-
+          Find the open pull request from branch ${{ input.branch }} in ${{ input.repo }}. Reply with JSON
+          {pr, headSha}, where headSha is the full 40-character SHA of its head commit.
+        policy: maintainers
+      next:
+        # A short SHA or a wrong link would make a later wait miss its event.
+        - when: >-
+            !cel.bind(d, steps.pr_head.output.?data, [d.?pr.orValue(''), d.?headSha.orValue('')].all(v, type(v) == string) &&
+            d.?pr.orValue('').matches('^https://github[.]com/[^/]+/[^/]+/pull/[0-9]+$') &&
+            d.?headSha.orValue('').matches('^[0-9a-f]{40}$'))
+          to: stuck
+        # Nobody pushed since the last CI run, and ci would wait for an event that it already took.
+        - when: >-
+            steps.ci.output.events.last().?data.workflow_run.head_sha.orValue('') == steps.pr_head.output.data.headSha &&
+            steps.ci.output.events.last().?data.workflow_run.conclusion.orValue('') in ['success', 'skipped', 'neutral']
+          to: review
+        # After a take-over, a person may have started CI again on the same commit.
+        - when: >-
+            steps.ci.output.events.last().?data.workflow_run.head_sha.orValue('') == steps.pr_head.output.data.headSha &&
+            steps.handoff.visits == 0
+          to: stuck
+        - to: ci
+    ci:
+      description: Wait for CI
+      timeout: 2h
+      maxVisits: 7
+      waitEvent:
+        sourceRef:
+          name: github
+        correlation:
+          key: workflowRun
+          value: ${{ input.repo + '@' + steps.pr_head.output.data.headSha }}
+        # One named CI workflow, and only finished runs. GitHub also sends requested and
+        # in_progress events, and other workflows complete on the same commit.
+        filter: >-
+          event.type == 'workflow_run.completed' &&
+          event.data.workflow_run.name == input.ciWorkflow
+        onTimeout: continue
+      next:
+        # The last event counts, so a re-run replaces the run before it.
+        - when: >-
+            steps.ci.output.events.last().?data.workflow_run.conclusion.orValue('') in ['success', 'skipped', 'neutral']
+          to: review
+        # The coder can fix a failure or a timeout. A person looks at any other conclusion, or at none in 2 h.
+        - when: >-
+            steps.ci.output.events.last().?data.workflow_run.conclusion.orValue('') in ['failure', 'timed_out']
+          to: implement
+        - to: stuck
+    review:
+      description: Review the change
+      maxVisits: 7
+      agent:
+        agentRef:
+          name: reviewer
+        message: >-
+          Review pull request ${{ steps.pr_head.output.data.pr }} at commit ${{ steps.pr_head.output.data.headSha }}.
+          Reply with JSON {verdict, findings, risk}. verdict is approve, changes or needs_human. risk is your own
+          assessment from the diff, and at least riskFloor.
+        data:
+          acceptanceCriteria: ${{ input.issue.acceptanceCriteria }}
+          # The highest risk so far: intake's on the first visit, then the last review's.
+          riskFloor: >-
+            ${{ steps.review.visits == 1 ? steps.intake.output.?data.?risk.orValue('high') :
+            steps.review.output.?data.?risk.orValue('high') }}
+        policy: maintainers
+      report: ${{ string(steps.review.output.?data.?verdict.orValue('No clear verdict.')) }}
+      next:
+        # A reply without a verdict and a risk the graph knows goes to a person, never on to approve.
+        - when: >-
+            !(steps.review.output.?data.?verdict.orValue('') in ['approve', 'changes', 'needs_human'] &&
+              steps.review.output.?data.?risk.orValue('') in ['low', 'medium', 'high'])
+          to: stuck
+        - when: steps.review.output.data.verdict == 'changes' && steps.review.visits < 3
+          to: implement
+        # Medium or high risk, from a risk/* label (one we don't know counts as high), or from intake or review if there is no label.
+        # It comes before needs_human, so a person's review never replaces the adversaries'.
+        - when: >-
+            !(input.risk in ['', 'low']) ||
+            (input.risk == '' &&
+             ((has(steps.intake.output.data.risk) && steps.intake.output.data.risk in ['medium', 'high']) ||
+              steps.review.output.data.risk in ['medium', 'high']))
+          to: adversarial_review
+        # The reviewer, or a needs-human label, can ask for a person at any risk level.
+        - when: steps.review.output.data.verdict == 'needs_human' || input.needsHuman
+          to: independent_review
+        - to: approve
+    # Both read the same commit at the same time, and neither sees the other's findings. Add a branch
+    # for each adversary you want, and its name to the lists in next and in implement's findings.
+    adversarial_review:
+      description: Try to break the change
+      maxVisits: 7
+      parallel:
+        branches:
+          - steps:
+              - name: security
+                agent:
+                  agentRef:
+                    name: security-adversary
+                  message: &adversary >-
+                    Try to break pull request ${{ steps.pr_head.output.data.pr }} at commit
+                    ${{ steps.pr_head.output.data.headSha }}. Reply with JSON {verdict, findings}, where verdict is
+                    approve, changes or needs_human.
+                  data: &criteria
+                    acceptanceCriteria: ${{ input.issue.acceptanceCriteria }}
+                  policy: maintainers
+          - steps:
+              - name: correctness
+                agent:
+                  agentRef:
+                    name: correctness-adversary
+                  message: *adversary
+                  data: *criteria
+                  policy: maintainers
+      next:
+        - when: >-
+            ![steps.security, steps.correctness].all(s,
+              s.output.?data.?verdict.orValue('') in ['approve', 'changes', 'needs_human'])
+          to: stuck
+        # The coder gets the findings of both in one round.
+        - when: "[steps.security, steps.correctness].exists(s, s.output.data.verdict == 'changes')"
+          to: implement
+        - when: >-
+            [steps.security, steps.correctness].exists(s, s.output.data.verdict == 'needs_human') ||
+            steps.review.output.data.verdict == 'needs_human' || input.needsHuman ||
+            !(input.risk in ['', 'low', 'medium']) ||
+            (input.risk == '' &&
+             ((has(steps.intake.output.data.risk) && steps.intake.output.data.risk == 'high') ||
+              steps.review.output.data.risk == 'high'))
+          to: independent_review
+        - to: approve
+    independent_review:
+      description: Independent review by a person
+      maxVisits: 7
+      approval:
+        policy: reviewers
+        title: Independent review of ${{ steps.pr_head.output.data.pr }} at ${{ steps.pr_head.output.data.headSha }}
+        onReject: continue
+      next:
+        - when: steps.independent_review.output.approved
+          to: approve
+        # Nobody answered in time, which is no reason for more work.
+        - when: steps.independent_review.output.?timedOut.orValue(false)
+          to: stuck
+        - to: implement
+    # Skipped when a person merges on GitHub.
+    approve:
+      description: Approve the merge
+      if: input.merge == 'run'
+      maxVisits: 7
+      approval:
+        policy: maintainers
+        title: >-
+          Merge ${{ steps.pr_head.output.data.pr }} at ${{ steps.pr_head.output.data.headSha }}?
+          ${{ steps.review.output.?data.?verdict.orValue('') == 'changes' ? 'The reviewer still asks for changes.' : '' }}
+          ${{ cel.bind(a, steps.implement.output.?replies.orValue([]).last().?data.?answer.orValue(''),
+          type(a) == string ? a : '') }}
+        onReject: continue
+      next:
+        - when: steps.approve.status == 'skipped'
+          to: feedback
+        - when: steps.approve.output.approved
+          to: merge
+        # Nobody answered in time, which is no reason for more work.
+        - when: steps.approve.output.?timedOut.orValue(false)
+          to: stuck
+        - to: implement
+    # Until a person merges or closes the pull request, what the listed accounts write on it goes to the coder.
+    feedback:
+      description: Wait for the merge
+      timeout: 336h
+      maxVisits: 7
+      waitEvent:
+        sourceRef:
+          name: github
+        correlation:
+          key: pullRequest
+          # GitHub's event for the CI run names the pull request. When its list is empty, pr_head's link does.
+          value: >-
+            ${{ input.repo + '#' + steps.ci.output.events.last().?data.workflow_run.pull_requests.orValue([])
+            .map(p, string(int(p.number)))[?0].orValue(steps.pr_head.output.data.pr.split('/')[6]) }}
+        filter: >-
+          event.type == 'pull_request.closed' ||
+          (event.type in ['issue_comment.created', 'pull_request_review.submitted', 'pull_request_review_comment.created'] &&
+          event.data.?review.?state.orValue('') != 'approved' && event.data.sender.login in input.listensTo)
+        # GitHub sends a review and each of its comments as events of their own.
+        collectFor: 30s
+        onTimeout: continue
+        # The run's thread shows what people and the listed accounts write, and says when the coder
+        # doesn't get it. A review and its comments make one post.
+        show:
+          filter: >-
+            (has(event.data.review) || has(event.data.comment)) &&
+            (event.data.sender.type == 'User' || event.data.sender.login in input.listensTo)
+          author: ${{ event.data.sender.login }}
+          text: >-
+            ${{ event.type.endsWith('.deleted') ? 'This comment was deleted.' :
+            !has(event.data.review) ? event.data.comment.body :
+            [{'approved': 'Approved.', 'changes_requested': 'Asked for changes.', 'dismissed': 'This review was dismissed.'}
+            [?event.data.review.state].orValue(''), event.data.review.?body.orValue('')].filter(t, t != null && t != '').join(' ') }}
+          link: >-
+            ${{ has(event.data.review) ? event.data.review.html_url : event.data.comment.html_url }}
+          group: >-
+            ${{ has(event.data.review) ? string(int(event.data.review.id)) :
+            has(event.data.comment.pull_request_review_id) ? string(int(event.data.comment.pull_request_review_id)) : '' }}
+      next:
+        - when: steps.feedback.output.events.exists(e, e.type == 'pull_request.closed')
+          to: end
+        - when: steps.feedback.status == 'timed_out'
+          to: stuck
+        - to: implement
+    merge:
+      description: Merge the pull request
+      maxVisits: 3
+      agent:
+        agentRef:
+          name: merger
+        message: >-
+          Merge the pull request of branch ${{ input.branch }} in ${{ input.repo }}, and pass
+          ${{ steps.pr_head.output.data.headSha }} as the commit that its head must have. Reply with JSON
+          {merged}, which is false when GitHub refuses.
+        policy: maintainers
+      next:
+        - when: steps.merge.output.?data.?merged.orValue(false) in [true, 'true']
+          to: end
+        - to: stuck
+    stuck:
+      description: Decide whether to take over
+      maxVisits: 3
+      approval:
+        policy: takeover
+        title: ${{ input.issue.url }} is stuck. Take it over?
+        onReject: continue
+      next:
+        # Two take-overs at most, so a run that keeps getting stuck ends.
+        - when: steps.stuck.output.approved && steps.handoff.visits < 2
+          to: handoff
+        - to: end
+    handoff:
+      description: A person has the branch
+      maxVisits: 2
+      approval:
+        policy: takeover
+        title: Resume ${{ input.issue.url }} after your changes?
+        onReject: continue
+      next:
+        # Before implement has run, the person finished triage or the plan, and the coder starts.
+        - when: steps.handoff.output.approved && steps.implement.visits == 0
+          to: implement
+        - when: steps.handoff.output.approved
+          to: pr_head
+        - to: end
+  output:
+    merged: >-
+      ${{ steps.merge.output.?data.?merged.orValue(false) in [true, 'true'] ||
+      steps.feedback.output.events.exists(e, e.type == 'pull_request.closed' && e.data.pull_request.merged) }}
+    pr: ${{ steps.pr_head.output.?data.?pr.orValue('') }}
+---
+apiVersion: kworkflow.dev/v1alpha1
+kind: WorkflowTrigger
+metadata:
+  name: issue-to-merge
+spec:
+  workflowRef:
+    name: issue-to-merge
+  sources:
+    - eventSourceRef:
+        name: github
+  filter: event.type == 'issues.labeled' && event.data.label.name == 'factory'
+  concurrency:
+    group: issue-to-merge
+    key: ${{ event.data.repository.full_name + '#' + string(int(event.data.issue.number)) }}
+    policy: skip
+  input:
+    repo: ${{ event.data.repository.full_name }}
+    issue: >-
+      ${{ {'url': event.data.issue.html_url, 'acceptanceCriteria': event.data.issue.?body.orValue('')} }}
+    branch: factory/${{ string(int(event.data.issue.number)) }}
+    # github: a person merges the pull request. run: a person approves in kworkflow, and the run merges.
+    merge: github
+    ciWorkflow: YOUR-CI-WORKFLOW
+    # The GitHub accounts whose reviews and comments the coder follows. Never the coder's own account,
+    # because its answers would start the next round.
+    listensTo: ${{ ['alice', 'bob'] }}
+    # A person's label wins over the agent's assessment.
+    alignment: ${{ event.data.issue.labels.filter(l, l.name.startsWith('alignment/')).map(l, l.name.substring(10))[?0].orValue('') }}
+    risk: ${{ event.data.issue.labels.filter(l, l.name.startsWith('risk/')).map(l, l.name.substring(5))[?0].orValue('') }}
+    needsHuman: ${{ event.data.issue.labels.exists(l, l.name == 'needs-human-review') }}

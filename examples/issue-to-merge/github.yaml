@@ -1,0 +1,25 @@
+# GitHub's events, for both examples. Install it once.
+apiVersion: kworkflow.dev/v1alpha1
+kind: EventSource
+metadata:
+  name: github
+spec:
+  webhook:
+    profile: github
+    secretRef:
+      name: github-hook
+      keys: [current]
+  correlation:
+    # An event that lacks the field a key reads has no value for that key.
+    keys:
+      workflowRun: ${{ event.data.repository.full_name + '@' + event.data.workflow_run.head_sha }}
+      # Anyone can open a pull request from a branch of the same name in a fork, so a fork has no value.
+      branch: >-
+        ${{ event.type.startsWith('pull_request.') &&
+        event.data.pull_request.head.repo.full_name == event.data.repository.full_name ?
+        [event.data.repository.full_name + ':' + event.data.pull_request.head.ref] : [] }}
+      # A comment on the pull request itself comes as issue_comment. A CI run lists its pull requests.
+      pullRequest: >-
+        ${{ (has(event.data.pull_request) ? [event.data.pull_request.number] :
+        has(event.data.workflow_run) ? event.data.workflow_run.pull_requests.map(p, p.number) :
+        [event.data.issue.number]).map(n, event.data.repository.full_name + '#' + string(int(n))) }}
