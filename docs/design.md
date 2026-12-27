@@ -141,6 +141,31 @@ Every other stage sets its own `maxVisits` too, to the most visits that these ca
 
 Messages can close `plan_approval` ten times in a run, and those visits don't count toward `maxVisits`. They do count in `steps.plan_approval.visits`, so after two messages a rejection goes to `stuck` and not back to `spec`. A person who wants another version writes a message instead.
 
+### Where the review and the merge happen
+
+The chart's values choose where the change is reviewed and who merges it. The two choices are separate, so a team can combine them.
+
+| Choice | Option | What happens | Status |
+|---|---|---|---|
+| Review | in the run | `review` hands its findings to the coder, and the run loops within its caps. Several reviewers can read the change at once, and the coder then gets all their findings together. | One reviewer after another is in the Workflow below. Several at once isn't written yet. |
+| Review | on GitHub | `pr-review` runs on each pull request and each push, and posts a normal GitHub review. The run waits on its pull request. Reviews, comments from people with write access, failed CI and messages in the thread go to the coder. | needs kworkflow work |
+| Merge | on GitHub (default) | A person merges the pull request, and rulesets enforce the checks and approvals. The run waits until the pull request is merged or closed. | The pilot's owner merges this way, but its run doesn't wait for the merge. |
+| Merge | by the run | A person answers the `approve` gate, and `merge` merges the approved commit. | In the Workflow below |
+
+Merging on GitHub is the default because GitHub then enforces the rules, and the run needs no `merger` agent. The rulesets must also stop the coder's App from merging, because a token that can push can merge. With either option, a person approves every merge.
+
+The Workflow below reviews in the run and merges by the run. The GitHub options have no YAML yet, because kworkflow is still designing how a run sends feedback to one stage.
+
+**Several reviewers at once.** They are the branches of one `parallel` stage that replaces `review` and `adversarial_review`. In a sketch, two reviewers compile with today's caps. Three compile only with 3 review visits instead of 7, or without `discussWith` ([kworkflow#301](https://github.com/kworkflow-dev/kworkflow/issues/301)).
+
+**What the GitHub options need:**
+- The reviewer has a GitHub App of its own, because GitHub refuses a review verdict from the pull request's author. The run accepts reviews from that App and ignores the coder's own comments.
+- Automated rounds have their own cap, apart from people's messages. At the cap the run goes to `stuck`.
+- A reviewer that fails shows on the pull request, for example as a required check that never passes. Otherwise the run waits in silence.
+- While a person has the branch at `handoff`, comments on the pull request don't start the coder.
+- `pr-review` also reviews the factory's pull requests, and gets the run's risk, for example from a label.
+- The run reads GitHub's current state without a model ([kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266)), so it can say when the pull request is ready to merge.
+
 ### The Workflow
 
 This is the full resource. kworkflow 0.39.0-alpha.2 compiles it. Agent messages and data are shortened.
@@ -437,7 +462,7 @@ kworkflow's Slack bridge already shows the plan gate's buttons and takes message
 ## The `pr-review` blueprint
 
 `pr-review` is a linear Workflow that reviews a pull request the factory didn't write, such as a person's, and answers questions asked of the reviewer in its conversation. Each pull request has one owner blueprint, which its triggers choose from the head branch and the author:
-- `issue-to-merge` owns pull requests on the factory's branch prefix, a blueprint value that `implement` names its branches with, and reviews them in its own `review` stage;
+- `issue-to-merge` owns pull requests on the factory's branch prefix, a blueprint value that `implement` names its branches with, and reviews them in its own `review` stage, unless its values choose [review on GitHub](#where-the-review-and-the-merge-happen);
 - `dependency-update` owns the dependency bot's pull requests;
 - `pr-review` owns the rest.
 
@@ -1172,6 +1197,7 @@ These parts have shipped, and the blueprints use them: stages and `continueFrom`
 | Slack people, channels and agents managed without Helm values | [kworkflow#237](https://github.com/kworkflow-dev/kworkflow/issues/237) | @factory for more than one team |
 | A `forEach` stage next to other stages, and a measured budget | [kworkflow#76](https://github.com/kworkflow-dev/kworkflow/issues/76) | `agent-evals`, per-file review |
 | API review before v1beta1 | [kworkflow#83](https://github.com/kworkflow-dev/kworkflow/issues/83) | every blueprint |
+| Feedback from a pull request and its thread that goes to one stage, with a cap on automated rounds | being designed in kworkflow | [review and merge on GitHub](#where-the-review-and-the-merge-happen) |
 | A cap on open agent sessions across runs, and approvers chosen from the run's data | roadmap | `refactor` |
 
 These needs have no issue yet, because no blueprint has reached them: a Jira webhook profile, a status that lists the runs a run started, a stage that always runs for cleanup, one place that handles any failed stage, and a named failure when a model is out of quota.
@@ -1232,3 +1258,4 @@ Before agents push code, the owner installs the factory's GitHub App on kworkflo
 15. May one approval cover every merge in a `refactor` wave? Today a person approves each unit's merge, so a wave of 40 units asks 40 times. A gate that nobody answers in 72 h counts as a rejection and sends the coder round again, so slow answers also cost coder visits. One answer keeps that. Another lets one approval cover the units whose review finds that the diff only follows the approved recipe, and asks about each of the others.
 16. Should `ci` read the commit from GitHub's events instead of from `pr_head`? `pr_head` is an agent that copies a commit from GitHub, and a weak model can copy it wrong. A `waitEvent` for `workflow_run.requested` on the run's branch gives the commit without a model. It has to skip older CI runs, and to notice a commit pushed while CI runs. The change also needs a new version of the TLA+ model.
 17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. A person then starts a new run, instead of choosing at `stuck` whether to try again.
+18. What should a run do when nobody pushed a new commit? `pr_head` then returns the same commit, `ci` never reuses an event that it took before, and the run waits 2 h and goes to `stuck`. One answer has `pr_head` compare the commit with the last CI event and go by that result. It changes the graph, so the TLA+ model has to change too.
