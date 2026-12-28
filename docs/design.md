@@ -468,15 +468,35 @@ It needs the `proof` stage earlier in the rollout, and a way to deploy to the te
 
 ## The `app-builder` blueprint
 
-Someone who isn't an engineer wants a small app of their own, such as a request tracker for their team. They describe it, choose from components the platform team has approved, and get an app that keeps running. This is a draft, and no part of it exists yet.
+Someone who isn't an engineer wants a small app of their own, such as a request tracker for their team. They describe it and answer a few questions about what it should do. The factory works out which approved components it needs, and builds an app that keeps running. This is a draft, and no part of it exists yet.
 
 It differs from [`prototype`](#the-prototype-blueprint), which shows a change to people and merges nothing. An app from `app-builder` has its own repository, real users and real data. It is also the better start for a proof of concept with no repository, so it can replace that half of `prototype`.
+
+### The guided questions
+
+People often don't know whether they need a database, a cache or a cron job, so nobody asks them. A coordinator agent asks in the Slack thread what the app should do, one question at a time, and the answers decide the components:
+
+| Question | An answer that adds a component | Component |
+|---|---|---|
+| Who will use it? | Anyone but everybody on the internet | Sign-in, with those groups |
+| Should it remember anything between visits? | "Yes, every request and who approved it" | Database |
+| Will people add files or pictures? | "Yes, receipts" | File storage |
+| Should anything happen on its own? | "Remind the manager every Monday" | Schedule |
+| Will another system read from it or write to it? | "Finance pulls the approved ones" | API |
+
+The agent skips what the first description already answers, suggests an answer when the person is unsure, and starts from a pattern when one fits. It also asks whether the data is personal or confidential, because that raises the risk.
+
+At the end it repeats the plan in the person's words: "Your team signs in with their work account. The app keeps every request and its receipts. Each Monday it reminds managers about open ones." The components are listed below that for whoever wants them.
+
+Some choices are never a question. A cache is one. It makes an app faster and changes nothing that the person would notice otherwise, so an app starts without one, and an engineer adds it when measurements show the need.
+
+The questions live in the catalog, next to the component each one adds. A new component brings its own question. The answers go into the repository with `score.yaml`, and `check_plan` fails when an answer calls for a component that the file lacks, or the file has one that no answer explains. So a weak model can't quietly drop the sign-in.
 
 ### The component catalog
 
 The catalog is a repository that the platform team owns. An app names the components it uses in one file, and the catalog decides what each becomes. The coder writes the app's own code and never its infrastructure.
 
-| Component | The person decides | The catalog provides |
+| Component | What the answers settle | The catalog provides |
 |---|---|---|
 | Sign-in | Who may use the app, as groups | A client at the company's identity provider. A proxy in front of the app signs people in and passes on who they are, so the app has no login code. |
 | Database | What the app remembers | A Postgres database with its own credentials and backups. Migrations are files in the repository, and a job runs them before each new version starts. |
@@ -485,11 +505,11 @@ The catalog is a repository that the platform team owns. An app names the compon
 | Web app | The screens | A front end with the company's design system. |
 | API | Which other systems call the app | A separate, documented API with its own access rules. |
 
-**Front end or API.** The person doesn't have to choose. Every app starts as one web app whose server part also reads the database. The API component is only for apps that other systems call, because two deployables are more to build, secure and run.
+**Front end or API.** Every app starts as one web app whose server part also reads the database. The API component is only for apps that other systems call, because two deployables are more to build, secure and run.
 
 Every app also gets logs, health checks, resource limits, its own namespace, and a network policy that blocks calls to anything it didn't declare.
 
-Each component has a description in plain words, a schema for its settings, template code, tests, and a guide for the coder. Patterns are ready combinations, such as "a form, a list and an approval by email", and a person can start from one.
+Each component has its question, a description in plain words, a schema for its settings, template code, tests, and a guide for the coder. Patterns are ready combinations, such as "a form, a list and an approval by email", and the coordinator can start from one.
 
 ### How the choices are enforced
 
@@ -505,8 +525,8 @@ The rules hold without trusting the agent:
 | Stage | Does | Gate |
 |---|---|---|
 | `plan` | Turns the conversation into a one-page description and a draft `score.yaml`. The conversation comes before the run, as in [`ai-dlc`](#the-conversation-comes-before-the-run). | none |
-| `check_plan` | Renders `score.yaml` against the catalog, with no model. Unknown component or bad setting: back to `plan`, at most 3 times, then `stuck`. | none |
-| `plan_approval` | Shows the screens, the components in plain words, who can sign in, and what data the app keeps. | "Build this?" Rejected: `plan`. |
+| `check_plan` | Renders `score.yaml` against the catalog and compares it with the answers, with no model. Unknown component, bad setting or a mismatch: back to `plan`, at most 3 times, then `stuck`. | none |
+| `plan_approval` | Shows the plan in the person's words, with the screens, who can sign in, and what data the app keeps. | "Build this?" Rejected: `plan`. |
 | `scaffold` | Creates the repository from the catalog's templates. | none |
 | `build` | A coder writes the app. At most 10 visits, then `stuck`. | none |
 | `ci` | Tests, the manifest check, a security scan, and the migrations on an empty database and on the last version's. Failed: `build`. | none |
@@ -527,14 +547,13 @@ The rules hold without trusting the agent:
 
 | Need | Where | Until then |
 |---|---|---|
-| The component catalog, with provisioners for sign-in, schedules and migrations | not built, a new repository | nothing, this is the main work |
+| The component catalog, with its questions, and provisioners for sign-in, schedules and migrations | not built, a new repository | nothing, this is the main work |
 | A trial and a live environment, with quotas for each app | not built, shared with `prototype` | nothing |
 | A check without a model, for `check_plan` | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | CI runs the check on the plan's branch, and the run waits for it |
 | Named choices at a gate | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | the conversation asks |
-| A form with typed fields, to choose components without writing a message | kworkflow's roadmap, "Approvals that collect input" | the conversation asks |
-| A page where people connect components by hand | not planned | the conversation. `score.yaml` is the one source, so a page could edit it later. |
+| Questions with typed answers, such as buttons and a list of groups | kworkflow's roadmap, "Approvals that collect input" | the person answers in words, and the agent writes the answers down |
 
-A first version has the web app, sign-in and database components, one pattern, and one team as users.
+A first version has the web app, sign-in and database components, their questions, one pattern, and one team as users.
 
 ## The `refactor` blueprint
 
