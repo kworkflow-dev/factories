@@ -1,4 +1,4 @@
-# software-factory
+# factories
 
 Reusable blueprints for running a software development lifecycle with agents on
 [kworkflow](https://github.com/kworkflow-dev/kworkflow) and [kagent](https://github.com/kagent-dev/kagent).
@@ -16,7 +16,7 @@ Workflows.
 | `ci` | Tells a flaky CI failure from a real one, re-runs a flaky check once, and reports. | rollout step 1 |
 | `ai-dlc` | Turns a Slack conversation into an approved intent, then builds its units of work. | designed, rollout step 4 |
 | `deploy-watch` | Watches a deploy's metrics. | designed |
-| `prototype` | Deploys a designer's prototype to a test environment and shares screenshots. | [issue #2](https://github.com/kworkflow-dev/software-factory/issues/2) |
+| `prototype` | Deploys a designer's prototype to a test environment and shares screenshots. | [issue #2](https://github.com/kworkflow-dev/factories/issues/2) |
 | `refactor` | Changes many repositories in waves, such as adopting gRPC or replacing an API version. | draft, rollout step 3 |
 | `swat` | Works a business problem with a team of agents, to a decision a person makes. | draft |
 | `dependency-update` | Reviews and merges Renovate updates, and turns security advisories into issues. | draft, review path at rollout step 5 |

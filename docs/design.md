@@ -20,7 +20,7 @@ Out of scope for the first version:
 | The pilot, which takes a kworkflow issue labelled `factory` to a pull request the owner merges | `issue-to-merge`, [first cut](#rollout) | pilot, run once end to end |
 | A Slack conversation to merged units of work | [`ai-dlc`](#the-ai-dlc-blueprint) | designed, rollout step 4 |
 | Watching a deploy | [`deploy-watch`](#the-deploy-watch-blueprint) | designed |
-| A designer's prototype, deployed to a test environment and shared with screenshots | [`prototype`](#the-prototype-blueprint) | issue ([#2](https://github.com/kworkflow-dev/software-factory/issues/2)) |
+| A designer's prototype, deployed to a test environment and shared with screenshots | [`prototype`](#the-prototype-blueprint) | issue ([#2](https://github.com/kworkflow-dev/factories/issues/2)) |
 | Adopting gRPC across an organisation's services | [`refactor`](#two-refactors-as-examples) | draft, rollout step 3 |
 | A major update of an API that many repositories call | [`refactor`](#two-refactors-as-examples) | draft, the same blueprint |
 | A business problem, worked by a team of agents to a decision and the work it needs | [`swat`](#the-swat-blueprint) | draft |
@@ -45,7 +45,7 @@ The factory is a set of Helm charts. It holds no runtime code of its own.
 
 A **blueprint** is one chart. It installs a Workflow, its triggers, the agents it uses and their tools. The Workflow body is a static file read with `.Files.Get`, because Helm templating would break kworkflow's `${{ }}` holes. Only names, namespaces and values are templated.
 
-Charts are published to `oci://ghcr.io/kworkflow-dev/software-factory/charts/<name>`. CI renders each chart, validates it against the kworkflow and kagent CRDs, and compiles every Workflow with `kworkflow compile -f`.
+Charts are published to `oci://ghcr.io/kworkflow-dev/factories/charts/<name>`. CI renders each chart, validates it against the kworkflow and kagent CRDs, and compiles every Workflow with `kworkflow compile -f`.
 
 ### The kworkflow API
 
@@ -444,7 +444,7 @@ A delay step doesn't exist yet ([kworkflow#305](https://github.com/kworkflow-dev
 
 ## The `prototype` blueprint
 
-A designer wants to try a change to a product, or build a proof of concept, and show it running to other people. The code may never reach production. [Issue #2](https://github.com/kworkflow-dev/software-factory/issues/2) has the full proposal.
+A designer wants to try a change to a product, or build a proof of concept, and show it running to other people. The code may never reach production. [Issue #2](https://github.com/kworkflow-dev/factories/issues/2) has the full proposal.
 
 | Stage | Does | Gate |
 |---|---|---|
