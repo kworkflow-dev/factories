@@ -21,6 +21,7 @@ Out of scope for the first version:
 | A Slack conversation to merged units of work | [`ai-dlc`](#the-ai-dlc-blueprint) | designed, rollout step 4 |
 | Watching a deploy | [`deploy-watch`](#the-deploy-watch-blueprint) | designed |
 | A designer's prototype, deployed to a test environment and shared with screenshots | [`prototype`](#the-prototype-blueprint) | issue ([#2](https://github.com/kworkflow-dev/factories/issues/2)) |
+| A person who isn't an engineer builds a stand-alone app from approved components | [`app-builder`](#the-app-builder-blueprint) | draft, needs a component catalog |
 | Adopting gRPC across an organisation's services | [`refactor`](#two-refactors-as-examples) | draft, rollout step 3 |
 | A major update of an API that many repositories call | [`refactor`](#two-refactors-as-examples) | draft, the same blueprint |
 | A business problem, worked by a team of agents to a decision and the work it needs | [`swat`](#the-swat-blueprint) | draft |
@@ -68,6 +69,7 @@ The factory needs the first three, and stages add more surface. We should settle
 | `pr-review` | A pull request that opens, or a reply in its conversation | Depth and merge-class labels, review comments, and a reply to each question asked of the reviewer |
 | `ci` | A failed CI run on a pull request no other blueprint owns, or on the default branch | A diagnosis on the pull request, one re-run of a flaky check, and an issue for each flake or broken default branch |
 | `prototype` | A designer's request in Slack | A deployed prototype, its screenshots and its link, shared in the thread |
+| `app-builder` | A conversation in Slack about an app that doesn't exist yet | A running app in its own repository, built from the platform team's components, whose later changes go through `issue-to-merge` |
 | `refactor` | A change that spans many repositories | Every planned repository changed, wave by wave, and the old version removed, or a list of what is stuck or skipped |
 | `swat` | A business problem, framed with people in Slack | A decision the business owner makes from an evidence brief, and the issues that carry it out |
 | `dependency-update` | A Renovate pull request, or a security advisory with no update yet | The update merged by its merge class, or an issue for `issue-to-merge` |
@@ -463,6 +465,76 @@ The run merges nothing.
 **Two factories.** When the product's repository exists, each prototype is a branch in it, and nothing merges to `main`. When none exists, `repo` creates one from a template in a configured organisation. Only this blueprint needs the GitHub App's permission to create repositories.
 
 It needs the `proof` stage earlier in the rollout, and a way to deploy to the test environment. The Slack bridge, the coordinator's run tools and `remind` exist in kworkflow. A gate that asks "share it, or another round?" has only Approve and Reject to answer with, so its title says what each does until kworkflow has named choices ([kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302)). The issue's open questions are how `deploy` works, who may open the link, and where screenshots live (open question 4).
+
+## The `app-builder` blueprint
+
+Someone who isn't an engineer wants a small app of their own, such as a request tracker for their team. They describe it, choose from components the platform team has approved, and get an app that keeps running. This is a draft, and no part of it exists yet.
+
+It differs from [`prototype`](#the-prototype-blueprint), which shows a change to people and merges nothing. An app from `app-builder` has its own repository, real users and real data. It is also the better start for a proof of concept with no repository, so it can replace that half of `prototype`.
+
+### The component catalog
+
+The catalog is a repository that the platform team owns. An app names the components it uses in one file, and the catalog decides what each becomes. The coder writes the app's own code and never its infrastructure.
+
+| Component | The person decides | The catalog provides |
+|---|---|---|
+| Sign-in | Who may use the app, as groups | A client at the company's identity provider. A proxy in front of the app signs people in and passes on who they are, so the app has no login code. |
+| Database | What the app remembers | A Postgres database with its own credentials and backups. Migrations are files in the repository, and a job runs them before each new version starts. |
+| Schedule | What happens, and when | A cron job that calls one path of the app, with a time limit and an alert when it fails. |
+| File storage | Which files people upload, and how long to keep them | A bucket with its own credentials, a size limit and private links that expire. |
+| Web app | The screens | A front end with the company's design system. |
+| API | Which other systems call the app | A separate, documented API with its own access rules. |
+
+**Front end or API.** The person doesn't have to choose. Every app starts as one web app whose server part also reads the database. The API component is only for apps that other systems call, because two deployables are more to build, secure and run.
+
+Every app also gets logs, health checks, resource limits, its own namespace, and a network policy that blocks calls to anything it didn't declare.
+
+Each component has a description in plain words, a schema for its settings, template code, tests, and a guide for the coder. Patterns are ready combinations, such as "a form, a list and an approval by email", and a person can start from one.
+
+### How the choices are enforced
+
+[Score](https://docs.score.dev/) already does the central part. An app's `score.yaml` lists resources by type, and the platform team's provisioner files turn each type into Kubernetes manifests. In a test with `score-k8s` 0.25.0, one file with a database, a bucket, a sign-in client and a schedule rendered to manifests. A type outside the catalog failed the command. Postgres and S3 types ship with it, as in-cluster examples and not for production. The test added sign-in and schedule as two short custom files. Score has nothing for migrations.
+
+The rules hold without trusting the agent:
+- CI renders the manifests from `score.yaml` with the catalog at a pinned version. The repository holds no other manifests, and the check fails if it does.
+- The coder has no cluster credentials, and can't change the CI workflow or the catalog's version.
+- The cluster refuses workloads that the pipeline didn't render.
+
+### The stages
+
+| Stage | Does | Gate |
+|---|---|---|
+| `plan` | Turns the conversation into a one-page description and a draft `score.yaml`. The conversation comes before the run, as in [`ai-dlc`](#the-conversation-comes-before-the-run). | none |
+| `check_plan` | Renders `score.yaml` against the catalog, with no model. Unknown component or bad setting: back to `plan`, at most 3 times, then `stuck`. | none |
+| `plan_approval` | Shows the screens, the components in plain words, who can sign in, and what data the app keeps. | "Build this?" Rejected: `plan`. |
+| `scaffold` | Creates the repository from the catalog's templates. | none |
+| `build` | A coder writes the app. At most 10 visits, then `stuck`. | none |
+| `ci` | Tests, the manifest check, a security scan, and the migrations on an empty database and on the last version's. Failed: `build`. | none |
+| `review` | Two agents review the code, one of them only for access rules and data leaks. Changes: `build`. | none |
+| `trial` | Deploys the commit with made-up data and takes screenshots. Not healthy in 30 minutes: `build`. | none |
+| `try_it` | Posts the link and the screenshots. | "Does it do what you want?" Rejected or a message: `build`. |
+| `go_live` | Shows an engineer the components, the data, who has access and the reviews. | "Run this for real users?" Rejected: `build` with the reason. |
+| `release` | Merges the approved commit and deploys it to the live environment. Not healthy in 30 minutes: `stuck`. | none |
+| `stuck` | An engineer from the platform team decides, with the same choices as in `issue-to-merge`. | "Take it over?" |
+
+**Who judges what.** The person judges whether the app does the right thing, by using it. They can't judge its code, so CI, the reviewers and one engineer do.
+
+**When a component is missing.** `plan` says so in the conversation, and offers the app without it or an issue for the platform team. The coder never builds a substitute, such as its own login.
+
+**After it is live.** A new request from the owner becomes an issue in the app's repository, and `issue-to-merge` handles it. A change to `score.yaml`, to access rules or to a migration that deletes data has a high risk, so an engineer reviews it. A new catalog version reaches each app as a pull request, through [`dependency-update`](#the-dependency-update-blueprint). The owner is asked every 90 days whether the app is still in use, and a person removes it.
+
+### What `app-builder` needs
+
+| Need | Where | Until then |
+|---|---|---|
+| The component catalog, with provisioners for sign-in, schedules and migrations | not built, a new repository | nothing, this is the main work |
+| A trial and a live environment, with quotas for each app | not built, shared with `prototype` | nothing |
+| A check without a model, for `check_plan` | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | CI runs the check on the plan's branch, and the run waits for it |
+| Named choices at a gate | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | the conversation asks |
+| A form with typed fields, to choose components without writing a message | kworkflow's roadmap, "Approvals that collect input" | the conversation asks |
+| A page where people connect components by hand | not planned | the conversation. `score.yaml` is the one source, so a page could edit it later. |
+
+A first version has the web app, sign-in and database components, one pattern, and one team as users.
 
 ## The `refactor` blueprint
 
@@ -931,10 +1003,10 @@ These parts have shipped, and the blueprints use them: stages and `continueFrom`
 | Need | Issue | Needed for |
 |---|---|---|
 | A step that makes one approved change without a model | [kworkflow#306](https://github.com/kworkflow-dev/kworkflow/issues/306) | merging the approved commit, `ci` re-runs, opening a wave's issues |
-| A check without a model: a compute step and a tool step that reads | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | `deploy-watch`, `classify`, `agent-evals`, `refactor`'s release check |
+| A check without a model: a compute step and a tool step that reads | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | `deploy-watch`, `classify`, `agent-evals`, `refactor`'s release check, `app-builder`'s catalog check |
 | A gate that stays open when someone writes to the run | [kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356) | `handoff` |
 | An expression with a line break that is evaluated or refused, not shown as text | [kworkflow#355](https://github.com/kworkflow-dev/kworkflow/issues/355) | every blueprint |
-| A gate with named choices | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | `swat`, `prototype`, `stuck` |
+| A gate with named choices | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | `swat`, `prototype`, `app-builder`, `stuck` |
 | An agent that reads the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | @factory |
 | A delay step | [kworkflow#305](https://github.com/kworkflow-dev/kworkflow/issues/305) | `deploy-watch` |
 | Separation of duties across gates, so the independent reviewer can't also approve the merge | [kworkflow#125](https://github.com/kworkflow-dev/kworkflow/issues/125) | high-risk changes |
@@ -969,7 +1041,7 @@ Once kagent takes a repository and a branch for each session, kworkflow can pass
 7. The large path: `spec` and `plan_approval`.
 8. `handoff`, Jira starts, `proof`, then the tool step for merges.
 9. `deploy-watch`.
-10. `prototype`.
+10. `prototype`, then `app-builder`, which adds the component catalog and an environment for live apps.
 11. `swat`, once the data sources it reads have MCP servers.
 12. The rest of `dependency-update`: `adapt`, and merging by merge class once open question 9 is answered.
 13. `release`.
@@ -1004,3 +1076,5 @@ Before agents push code, the owner installs the factory's GitHub App on kworkflo
 16. Should `ci` read the commit from GitHub's events instead of from `pr_head`? `pr_head` is an agent that copies a commit from GitHub, and a weak model can copy it wrong. A `waitEvent` for `workflow_run.requested` on the run's branch gives the commit without a model. It has to skip older CI runs, and to notice a commit pushed while CI runs. [`review-on-github.yaml`](../examples/issue-to-merge/review-on-github.yaml) already reads the pull request and its commit from GitHub's events.
 17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. A person then starts a new run, instead of choosing at `stuck` whether to try again.
 18. Answered. When nobody pushed a new commit, `pr_head` compares it with the last CI event. A commit that passed goes to `review`, and one that failed goes to `stuck`. After a take-over the run waits for CI again, because a person may have re-run it.
+19. Who may take an `app-builder` app live, and who owns it afterwards? The draft asks an engineer once for each app, and again when a change adds a component or opens the app to more people. Someone must also answer when the app breaks and its owner has left.
+20. Which identity provider, database and blob storage does the first `app-builder` catalog use, and where do live apps run?

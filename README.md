@@ -17,6 +17,7 @@ Workflows.
 | `ai-dlc` | Turns a Slack conversation into an approved intent, then builds its units of work. | designed, rollout step 4 |
 | `deploy-watch` | Watches a deploy's metrics. | designed |
 | `prototype` | Deploys a designer's prototype to a test environment and shares screenshots. | [issue #2](https://github.com/kworkflow-dev/factories/issues/2) |
+| `app-builder` | Builds a stand-alone app from approved components, for people who aren't engineers. | draft |
 | `refactor` | Changes many repositories in waves, such as adopting gRPC or replacing an API version. | draft, rollout step 3 |
 | `swat` | Works a business problem with a team of agents, to a decision a person makes. | draft |
 | `dependency-update` | Reviews and merges Renovate updates, and turns security advisories into issues. | draft, review path at rollout step 5 |
