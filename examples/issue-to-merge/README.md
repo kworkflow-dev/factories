@@ -48,7 +48,7 @@ In both, a message in the run's Slack thread goes to the planner and later to th
 
 ## Limits
 
-- Both compile with kworkflow 0.39.0-alpha.7 and ran in its test environment with fake agents. No real agent has
+- Both compile with kworkflow 0.39.0-alpha.13 and ran in its test environment with fake agents. No real agent has
   run them.
 - A comment on GitHub uses one of the rounds. A message in the thread doesn't.
 - With `review-in-run.yaml` and `merge: run`, the run doesn't read comments on the pull request.
@@ -56,5 +56,3 @@ In both, a message in the run's Slack thread goes to the planner and later to th
   that it did.
 - While a person has the branch at `handoff`, a message in the thread still starts the coder. It is told to push
   nothing ([kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356)).
-- Keep every line of an expression at the same indentation. kworkflow shows an expression with a line break as
-  text ([kworkflow#355](https://github.com/kworkflow-dev/kworkflow/issues/355)).

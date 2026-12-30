@@ -22,7 +22,7 @@ Workflows.
 | `swat` | Works a business problem with a team of agents, to a decision a person makes. | draft |
 | `dependency-update` | Reviews and merges Renovate updates, and turns security advisories into issues. | draft, review path at rollout step 5 |
 | `release` | Cuts a release with release-please and rolls it out, watched by `deploy-watch`. | draft |
-| `incident` | Investigates a firing alert, mitigates it with approval, and files the follow-up. | draft |
+| `incident` | Investigates a firing alert, fixes it with approval, pages people when that fails, and writes it up. | [example Workflow](examples/incident/README.md) |
 | `agent-evals` | Scores model configurations on the same tasks. | draft |
 
 ## License

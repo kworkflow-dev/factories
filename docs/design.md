@@ -1,6 +1,6 @@
 # Software factory design
 
-Status: draft for review, 2026-12-27. Checked against kworkflow 0.39.0-alpha.7.
+Status: draft for review, 2026-12-30. Checked against kworkflow 0.39.0-alpha.13.
 
 ## Goal
 
@@ -31,7 +31,7 @@ Out of scope for the first version:
 | A Jira ticket, a plan approved in Slack, a person's Coder workspace, and a pull request | `issue-to-merge` with a Jira start and [`handoff`](#from-jira-to-a-persons-workspace) | designed, needs kworkflow work |
 | Dependency updates from Renovate, and fixes for security advisories | [`dependency-update`](#the-dependency-update-blueprint) | draft, review path at rollout step 5 |
 | Cutting a release with release-please and rolling it out | [`release`](#the-release-blueprint) | draft |
-| A firing alert, mitigated with approval and followed up | [`incident`](#the-incident-blueprint) | draft |
+| A firing alert, mitigated with approval and followed up | [`incident`](#the-incident-blueprint) | designed, with an [example Workflow](../examples/incident/README.md) |
 | Comparing models, harnesses and prompts on the same tasks | [`agent-evals`](#the-agent-evals-blueprint) | draft |
 
 ## How it is built
@@ -74,7 +74,7 @@ The factory needs the first three, and stages add more surface. We should settle
 | `swat` | A business problem, framed with people in Slack | A decision the business owner makes from an evidence brief, and the issues that carry it out |
 | `dependency-update` | A Renovate pull request, or a security advisory with no update yet | The update merged by its merge class, or an issue for `issue-to-merge` |
 | `release` | release-please's release pull request | A published release, rolled out environment by environment, each watched by `deploy-watch` |
-| `incident` | A firing alert, or a person reporting a broken workload | The alert resolved or a person paged, and an issue for the root cause |
+| `incident` | A firing alert | The alert resolved, or a person working on it, and an issue with what happened |
 | `agent-evals` | A change to an agent's model, harness, prompt or tools, a schedule, or a request | A score table for each configuration against the baseline |
 
 `pr-review` and `ci` are linear Workflows. `pr-review` starts from kworkflow's [`examples/pr-review`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/pr-review), which reviews a pull request when it opens and doesn't yet reply in its conversation. kworkflow has no `ci` example. `issue-to-merge` comes first among the stage blueprints, and the others build on it.
@@ -173,7 +173,7 @@ Merging on GitHub is the default because GitHub then enforces the rules, and the
 
 ### The Workflow
 
-Both Workflows are in [`examples/issue-to-merge`](../examples/issue-to-merge/README.md), with the EventSource and the triggers. kworkflow 0.39.0-alpha.7 compiles them. They also ran in kworkflow's test environment with fake agents and fake GitHub events, on 49 paths such as a failed CI run, a rejected merge, a question at a gate and a second take-over. No real agent or repository has used them.
+Both Workflows are in [`examples/issue-to-merge`](../examples/issue-to-merge/README.md), with the EventSource and the triggers. kworkflow 0.39.0-alpha.13 compiles them. They also ran in kworkflow's test environment with fake agents and fake GitHub events, on 49 paths such as a failed CI run, a rejected merge, a question at a gate and a second take-over. No real agent or repository has used them.
 
 How this relates to today's kworkflow:
 - **Stages replace `steps` in the same Workflow kind.** A Workflow has either a `steps` list or a `stages` map. Every step kind works as a stage. Existing linear Workflows don't change.
@@ -203,7 +203,7 @@ The independent reviewer and the merge approver must be different people. A poli
 With more, a Workflow can't yet have both `excludeInitiator` and starts from the coordinator. What a gate can use depends on how the run starts:
 - **Slack phrases and `/kw start`.** kworkflow records the person who asked as the initiator, so the merge gate can use `excludeInitiator`.
 - **Trigger starts.** The merge gate can use `excludeInitiator`. Then the trigger must start on an event whose sender is the issue's author, such as `issues.opened`, and not on a maintainer adding a label.
-- **Coordinator starts.** kworkflow refuses an agent's `startRun` on any Workflow whose task policy sets `excludeInitiator` ([kworkflow#99](https://github.com/kworkflow-dev/kworkflow/pull/99)). So the gates on a Workflow the coordinator starts name their approvers in `users` or `groups`. This holds until kworkflow records the person behind a coordinator's start ([kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2).
+- **Coordinator starts.** kworkflow refuses an agent's `startRun` on any Workflow whose task policy sets `excludeInitiator` ([kworkflow#99](https://github.com/kworkflow-dev/kworkflow/pull/99)). So the gates on a Workflow the coordinator starts name their approvers in `users` or `groups`. This holds until kworkflow records the person behind a coordinator's start ([kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2, closed as not planned).
 
 ### From Jira to a person's workspace
 
@@ -335,7 +335,7 @@ The coordinator passes it as text in the run's input. The coordinator has no wri
 
 `conversation.messagesTo` lists `record`, `decompose` and `integrate`. A message at a gate goes to the one of them that worked last, and the gate behind it opens again with its answer.
 
-kworkflow 0.39.0-alpha.7 compiles a sketch of this graph and its wave Workflow, with the real `workflow` step and `messagesTo`. No run has used them.
+kworkflow 0.39.0-alpha.13 compiles a sketch of this graph and its wave Workflow, with the real `workflow` step and `messagesTo`. No run has used them.
 
 ### From units to `issue-to-merge`
 
@@ -347,7 +347,7 @@ The unit's run changes in the ways [`refactor` lists](#what-issue-to-merge-chang
 
 ### Building the units
 
-`construct` starts a wave Workflow, which holds a `forEach` of `issue-to-merge` runs, as `refactor`'s `swarm` does. These limits come from kworkflow's [`workflow` step](https://github.com/kworkflow-dev/kworkflow/blob/v0.39.0-alpha.7/docs/runtime.md#calling-another-workflow):
+`construct` starts a wave Workflow, which holds a `forEach` of `issue-to-merge` runs, as `refactor`'s `swarm` does. These limits come from kworkflow's [`workflow` step](https://github.com/kworkflow-dev/kworkflow/blob/v0.39.0-alpha.13/docs/runtime.md#calling-another-workflow):
 - All three Workflows are in one namespace, so `ai-dlc` installs its own copies of the wave Workflow and `issue-to-merge`. Each lists its caller in `allowedStarters.workflows`.
 - A wave has at most 200 units and runs at most 50 at once. The factory starts with 10, for the reasons in [How large a swarm can be](#how-large-a-swarm-can-be).
 - A unit returns about 5 KiB at most in a wave of 200, so it returns links and a status. The input of each unit is at most 1.5 MiB divided by the units that run at once.
@@ -406,12 +406,12 @@ In the pilot, a local model asked questions that its prompt forbade, and an agen
 
 ### What `ai-dlc` needs from kworkflow
 
-Nothing blocks a first version in kworkflow 0.39.0-alpha.7. It has the `workflow` step, conversations in Slack, `messagesTo`, and messages that reach an agent when it finishes its turn or interrupt it. These gaps are left:
+Nothing blocks a first version in kworkflow 0.39.0-alpha.13. It has the `workflow` step, conversations in Slack, `messagesTo`, and messages that reach an agent when it finishes its turn or interrupt it. These gaps are left:
 
 | Need | Issue | Until then |
 |---|---|---|
 | A link between a run and the conversation that started it | [kworkflow#129](https://github.com/kworkflow-dev/kworkflow/issues/129) | The coordinator posts the run's ID, and both threads are in one channel. |
-| The person behind a coordinator's start | [kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2 | The gates name a group, so the person who asked may also approve. A run that a person starts with `/kw start` names that person. |
+| The person behind a coordinator's start | [kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2, closed as not planned | The gates name a group, so the person who asked may also approve. A run that a person starts with `/kw start` names that person. |
 | The coordinator can read the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | It points to the run's thread or to `/kw runs`. |
 | People, channels and agents managed without Helm values | [kworkflow#237](https://github.com/kworkflow-dev/kworkflow/issues/237) | An operator lists them in the chart's values. |
 | A check that runs without a model, from the agent or from the workflow | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | The run waits for the CI result. A check that CI doesn't run needs this. |
@@ -686,7 +686,7 @@ A spike on kagent 1.1.0 in a kind cluster tested this with an in-cluster Git ser
 
 ### What `refactor` needs from kworkflow
 
-Nothing blocks a first version in kworkflow 0.39.0-alpha.7. These gaps are left:
+Nothing blocks a first version in kworkflow 0.39.0-alpha.13. These gaps are left:
 
 | Need | Used for | Issue | Until then |
 |---|---|---|---|
@@ -699,7 +699,7 @@ Nothing blocks a first version in kworkflow 0.39.0-alpha.7. These gaps are left:
 
 **The swarm is a Workflow of its own.** A stage graph can't hold a `forEach` stage next to other stages, because the compiler counts 200 items a visit against the run's history budget ([kworkflow#76](https://github.com/kworkflow-dev/kworkflow/issues/76)). So `swarm` starts `refactor-wave`, a linear Workflow whose only step is a `forEach` with `onFailure: continue`. Each item is a `workflow` step that starts `issue-to-merge`, so a unit that fails is a result the graph can branch on. Cancelling the refactor cancels every run under it.
 
-kworkflow 0.39.0-alpha.7 compiles a sketch of both Workflows with the real `workflow` step, every cap in the stage table, and `messagesTo` for the plan and the recipe. kworkflow's [`examples/refactor`](https://github.com/kworkflow-dev/kworkflow/tree/v0.39.0-alpha.7/examples/refactor) has a smaller version of the same three levels.
+kworkflow 0.39.0-alpha.13 compiles a sketch of both Workflows with the real `workflow` step, every cap in the stage table, and `messagesTo` for the plan and the recipe. kworkflow's [`examples/refactor`](https://github.com/kworkflow-dev/kworkflow/tree/v0.39.0-alpha.13/examples/refactor) has a smaller version of the same three levels.
 
 ## The `swat` blueprint
 
@@ -769,23 +769,34 @@ This blueprint is a draft. release-please keeps a release pull request open that
 
 ## The `incident` blueprint
 
-This blueprint is a draft. kworkflow's [`examples/alert-remediation`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/alert-remediation) is its first cut. A firing alert, or a person reporting to the coordinator, starts a run. One `sre` agent reads the workload's pods, events and logs, and may restart it. The restart tool is bound with `requireApproval`, so each call waits for the `oncall` policy. The blueprint adds a check that the fix worked, a person when it didn't, a link to a recent change, and a follow-up issue.
+A firing alert starts a run. An agent finds the cause, a person approves each change to the cluster, and the alert itself says whether the fix worked. When it didn't, the run pages people until someone takes over. The Workflow is in [`examples/incident`](../examples/incident/README.md). It grew out of kworkflow's [`examples/alert-remediation`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/alert-remediation), which has one agent and no check that the fix worked.
 
-| Stage | Does | Gate |
+| Stage | Does | Next |
 |---|---|---|
-| `investigate` | The `sre` agent, read-only. Reads the workload, its metrics, and the deploys and merges that reached it before the alert fired. Returns `{cause, recentChange, action, summary}`, where action is `none`, `restart`, `scale`, `revert` or `escalate`. | Agent questions, under the `oncall` policy |
-| `mitigate` | Runs the action through tools bound with `requireApproval`. For `revert`, it opens a revert pull request of the recent change, as `deploy-watch` does. | Each tool call: "Restart `deployment/checkout`?" A missed deadline is a no. |
-| `verify` | A `waitEvent` for the alert group's `alertmanager.resolved` event. 30 min timeout. | none |
-| `escalate` | Runs when the alert didn't resolve, or `investigate` chose `escalate`. Pages a person and posts the summary in the run's thread. | "Take the incident, and answer when it is resolved." |
-| `follow_up` | Opens an issue with the timeline, the cause, the evidence and what was done, and drafts a postmortem for a person to finish. | A maintainer labels the issue `factory` to start `issue-to-merge` |
+| `still_firing` | Looks for a "resolved" event that is newer than the alert, for 15 s. | Found: end. Otherwise: `investigate`. |
+| `investigate` | The `sre` agent, with read tools only. Returns `{action, target, replicas, change, cause, evidence}`. | `route`, also when the agent fails or takes over 15 minutes. |
+| `route` | Checks the alert again, and then the agent's reply. | Resolved: `follow_up`. Restart or scale, on a workload in an allowed namespace and to at most 20 replicas: `mitigate`. Revert, of a pull request in our own organisation: `revert`. No fix needed, and only a warning: `verify`. Anything else: `page`. |
+| `mitigate` | The `operator` agent makes the one change. Its write tools are bound with `requireApproval`, so a person approves the exact call. | Done: `verify`. Otherwise: `page`. |
+| `revert` | The `coder` opens a revert pull request, and a person merges it. | `page` |
+| `verify` | Waits 15 minutes for the alert's "resolved" event. | Resolved: `follow_up`. Otherwise: `page`. |
+| `page`, `page_backup` | "Take over this incident?", for 10 minutes to the on-call person and then 10 to the backup. | Taken: `with_person`. Nobody: `route`, and the pages start again, for about three hours. Then the run fails. |
+| `with_person` | Changes nothing, and waits up to 72 h for the alert to resolve. | `follow_up` |
+| `follow_up` | The `scribe` opens an issue with the timeline, the cause, the evidence and what was done, or comments on the open one for this alert. A critical alert also gets a draft postmortem. | end |
 
 **Rules.**
-- Every action that changes the cluster waits for a person. No action runs on its own in the first version.
-- Alert text is untrusted input and goes in `data`, as the example does.
-- The agent never silences or deletes an alert.
-- Once a person takes the incident, the run changes nothing more. It goes to `follow_up` when that person answers `escalate`.
+- Every change to the cluster waits for a person. No action runs on its own in the first version.
+- An agent that fails, hangs or answers nonsense leads to a page. Each agent before the page runs in a small Workflow of its own, called with `onFailure: continue`, because a failed agent stage would end the run.
+- An agent's word never counts as a fix. Only the alert's own event does.
+- Alert text can come from an attacker. It goes to agents in `data`. Of the investigator's reply, only an action from a list, a checked workload name, a number and a checked link reach another agent's instructions.
+- The agents never silence or delete an alert.
 
-**What kworkflow needs.** kworkflow's `alertmanager` profile names each event by its alert group, and a new event comes when an alert joins the group, leaves it, or fires again. So a group that changes while its run is open would start a second run. The trigger's `concurrency`, with the alert group as its key and `policy: skip`, prevents that. The open run doesn't see the skipped event, so `investigate` and `verify` read the group's current alerts. Paging is open question 12.
+**Questions in the thread.** A helper agent without tools answers from what the run shows. Questions don't touch the run, so they can't delay a page. The scribe gets everything that people wrote.
+
+**One run for each alert group.** Alertmanager sends a new event when an alert joins its group or fires again. The trigger's `queue` policy keeps the newest one until the open run ends, and `still_firing` then decides whether it still matters. With `skip`, an alert that fired again during a run would be lost, because Alertmanager's repeats of it count as duplicates.
+
+**It doesn't replace the pager.** Alertmanager keeps paging people for critical alerts as it does today. If kworkflow, the cluster or the network is down, this blueprint is down too.
+
+**Not in the first version:** starting a run by hand, one run for several alert groups with the same cause, a status page, and actions without approval.
 
 ## The `agent-evals` blueprint
 
@@ -1024,16 +1035,14 @@ These parts have shipped, and the blueprints use them: stages and `continueFrom`
 | A step that makes one approved change without a model | [kworkflow#306](https://github.com/kworkflow-dev/kworkflow/issues/306) | merging the approved commit, `ci` re-runs, opening a wave's issues |
 | A check without a model: a compute step and a tool step that reads | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | `deploy-watch`, `classify`, `agent-evals`, `refactor`'s release check, `app-builder`'s catalog check |
 | A gate that stays open when someone writes to the run | [kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356) | `handoff` |
-| An expression with a line break that is evaluated or refused, not shown as text | [kworkflow#355](https://github.com/kworkflow-dev/kworkflow/issues/355) | every blueprint |
 | A gate with named choices | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | `swat`, `prototype`, `app-builder`, `stuck` |
 | An agent that reads the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | @factory |
 | A delay step | [kworkflow#305](https://github.com/kworkflow-dev/kworkflow/issues/305) | `deploy-watch` |
 | Separation of duties across gates, so the independent reviewer can't also approve the merge | [kworkflow#125](https://github.com/kworkflow-dev/kworkflow/issues/125) | high-risk changes |
-| Recording the person behind a coordinator's start | [kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2 | `excludeInitiator` on runs the coordinator starts |
+| Recording the person behind a coordinator's start | [kworkflow#93](https://github.com/kworkflow-dev/kworkflow/issues/93), item 2, closed as not planned | `excludeInitiator` on runs the coordinator starts |
 | Linking a run to the conversation that started it | [kworkflow#129](https://github.com/kworkflow-dev/kworkflow/issues/129) | `ai-dlc` |
 | Slack people, channels and agents managed without Helm values | [kworkflow#237](https://github.com/kworkflow-dev/kworkflow/issues/237) | @factory for more than one team |
 | A `forEach` stage next to other stages, and a measured budget | [kworkflow#76](https://github.com/kworkflow-dev/kworkflow/issues/76) | `agent-evals`, per-file review |
-| API review before v1beta1 | [kworkflow#83](https://github.com/kworkflow-dev/kworkflow/issues/83) | every blueprint |
 | A cap on open agent sessions across runs, and approvers chosen from the run's data | roadmap | `refactor` |
 
 These needs have no issue yet, because no blueprint has reached them: a Jira webhook profile, a status that lists the runs a run started, a stage that always runs for cleanup, one place that handles any failed stage, and a named failure when a model is out of quota.
@@ -1088,12 +1097,12 @@ Before agents push code, the owner installs the factory's GitHub App on kworkflo
 9. May any merge class merge with no person? [Proportionate oversight](#proportionate-oversight) says a person approves every merge, and that dependency changes raise the risk floor. A `merge/auto` class for Renovate's patch and digest bumps would break both rules, and `depth/none` would drop the one agent review that every change keeps. One answer keeps a person at every merge. Another lets `merge/auto` skip the person only for a bot's diff that changes version or digest pins and nothing else, never for code an agent wrote. Then the person approves the rule in the rules file, not each update.
 10. Should `issue-to-merge`'s `ci` stage run `ci`'s `triage` and `rerun` before it sends a failure to `implement`? It saves `implement` visits on flakes.
 11. How does `release` deploy: a version bump pull request in a deployment repository that a GitOps controller applies, or a call to a deploy tool? Which environments, in what order, and how long does each soak before the next?
-12. How does `incident` page a person, and who owns the incident once paged? Which actions, if any, may run later without approval?
+12. Which service does `incident`'s `pager` agent call to reach people, and may any action run later without approval? The pager that a team has today stays on in any case.
 13. Which tasks does `agent-evals` run first: recorded eval sets, or past factory issues replayed at their base commit? What may one eval run spend, and does a regression block merging an agent change, or only report it?
 14. Which model does each agent use long term? The pilot's coder runs on a local Qwen 4 model as a stand-in. A model router (see [Later](#later)) would let each blueprint choose by stage, cost and failover, and `agent-evals` would supply the evidence for each choice.
 15. May one approval cover every merge in a `refactor` wave? Today a person approves each unit's merge, so a wave of 40 units asks 40 times. A gate that nobody answers in 72 h counts as a rejection and sends the coder round again, so slow answers also cost coder visits. One answer keeps that. Another lets one approval cover the units whose review finds that the diff only follows the approved recipe, and asks about each of the others.
 16. Should `ci` read the commit from GitHub's events instead of from `pr_head`? `pr_head` is an agent that copies a commit from GitHub, and a weak model can copy it wrong. A `waitEvent` for `workflow_run.requested` on the run's branch gives the commit without a model. It has to skip older CI runs, and to notice a commit pushed while CI runs. [`review-on-github.yaml`](../examples/issue-to-merge/review-on-github.yaml) already reads the pull request and its commit from GitHub's events.
-17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. A person then starts a new run, instead of choosing at `stuck` whether to try again.
+17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. `incident` avoids that by running each agent in a small Workflow of its own, called with `onFailure: continue`. The other blueprints could do the same, at the cost of `continueFrom` and of messages to that agent, or wait for a kworkflow feature.
 18. Answered. When nobody pushed a new commit, `pr_head` compares it with the last CI event. A commit that passed goes to `review`, and one that failed goes to `stuck`. After a take-over the run waits for CI again, because a person may have re-run it.
 19. Who may take an `app-builder` app live, and who owns it afterwards? The draft asks an engineer once for each app, and again when a change adds a component or opens the app to more people. Someone must also answer when the app breaks and its owner has left.
 20. Which identity provider, database and blob storage does the first `app-builder` catalog use, and where do live apps run?
