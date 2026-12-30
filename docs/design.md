@@ -794,6 +794,8 @@ A firing alert starts a run. An agent finds the cause, a person approves each ch
 
 **One run for each alert group.** Alertmanager sends a new event when an alert joins its group or fires again. The trigger's `queue` policy keeps the newest one until the open run ends, and `still_firing` then decides whether it still matters. With `skip`, an alert that fired again during a run would be lost, because Alertmanager's repeats of it count as duplicates.
 
+**Paging is a tool call, not an agent's job.** It must work when the model is down. kworkflow only starts an agent for it today, and the first time after a minute ([kworkflow#443](https://github.com/kworkflow-dev/kworkflow/issues/443)). Until that changes, the `pager` agent is a small program without a model.
+
 **It doesn't replace the pager.** Alertmanager keeps paging people for critical alerts as it does today. If kworkflow, the cluster or the network is down, this blueprint is down too.
 
 **Not in the first version:** starting a run by hand, one run for several alert groups with the same cause, a status page, and actions without approval.
@@ -1034,6 +1036,7 @@ These parts have shipped, and the blueprints use them: stages and `continueFrom`
 |---|---|---|
 | A step that makes one approved change without a model | [kworkflow#306](https://github.com/kworkflow-dev/kworkflow/issues/306) | merging the approved commit, `ci` re-runs, opening a wave's issues |
 | A check without a model: a compute step and a tool step that reads | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | `deploy-watch`, `classify`, `agent-evals`, `refactor`'s release check, `app-builder`'s catalog check |
+| A page about an open task that needs no model | [kworkflow#443](https://github.com/kworkflow-dev/kworkflow/issues/443) | `incident` |
 | A gate that stays open when someone writes to the run | [kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356) | `handoff` |
 | A gate with named choices | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | `swat`, `prototype`, `app-builder`, `stuck` |
 | An agent that reads the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | @factory |
@@ -1097,7 +1100,7 @@ Before agents push code, the owner installs the factory's GitHub App on kworkflo
 9. May any merge class merge with no person? [Proportionate oversight](#proportionate-oversight) says a person approves every merge, and that dependency changes raise the risk floor. A `merge/auto` class for Renovate's patch and digest bumps would break both rules, and `depth/none` would drop the one agent review that every change keeps. One answer keeps a person at every merge. Another lets `merge/auto` skip the person only for a bot's diff that changes version or digest pins and nothing else, never for code an agent wrote. Then the person approves the rule in the rules file, not each update.
 10. Should `issue-to-merge`'s `ci` stage run `ci`'s `triage` and `rerun` before it sends a failure to `implement`? It saves `implement` visits on flakes.
 11. How does `release` deploy: a version bump pull request in a deployment repository that a GitOps controller applies, or a call to a deploy tool? Which environments, in what order, and how long does each soak before the next?
-12. Which service does `incident`'s `pager` agent call to reach people, and may any action run later without approval? The pager that a team has today stays on in any case.
+12. Which paging service does `incident` call, and may any action run later without approval? The pager that a team has today stays on in any case.
 13. Which tasks does `agent-evals` run first: recorded eval sets, or past factory issues replayed at their base commit? What may one eval run spend, and does a regression block merging an agent change, or only report it?
 14. Which model does each agent use long term? The pilot's coder runs on a local Qwen 4 model as a stand-in. A model router (see [Later](#later)) would let each blueprint choose by stage, cost and failover, and `agent-evals` would supply the evidence for each choice.
 15. May one approval cover every merge in a `refactor` wave? Today a person approves each unit's merge, so a wave of 40 units asks 40 times. A gate that nobody answers in 72 h counts as a rejection and sends the coder round again, so slow answers also cost coder visits. One answer keeps that. Another lets one approval cover the units whose review finds that the diff only follows the approved recipe, and asks about each of the others.

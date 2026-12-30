@@ -24,9 +24,9 @@ spec:
     oncall:
       groups: [oncall]
       deadline: 10m
-      # The pager agent decides how to reach people, such as a phone call.
+      # The pager calls the paging service, first after a minute. It needs no model, see the README.
       remind: &pager
-        every: 2m
+        every: 1m
         agentRef:
           name: pager
     backup:
@@ -242,7 +242,7 @@ spec:
       groups: [oncall]
       deadline: 10m
       remind:
-        every: 2m
+        every: 1m
         agentRef:
           name: pager
   allowedStarters:
@@ -281,7 +281,7 @@ spec:
       groups: [oncall]
       deadline: 10m
       remind:
-        every: 2m
+        every: 1m
         agentRef:
           name: pager
   allowedStarters:
@@ -316,7 +316,7 @@ spec:
       groups: [oncall]
       deadline: 10m
       remind:
-        every: 2m
+        every: 1m
         agentRef:
           name: pager
   allowedStarters:

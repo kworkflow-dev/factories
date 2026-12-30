@@ -24,11 +24,21 @@ that it calls, one for each agent whose failure must lead to a page.
 | `operator` | Restart and scale, in a tool binding with `requireApproval: true`. Without that setting, nobody approves the change. |
 | `coder` | Opens pull requests. A ruleset must stop it from merging. |
 | `scribe` | Issues in `repo` |
-| `pager` | Reaches people, for example through your paging service. It runs 2 minutes after a page opens, and every 2 minutes until someone answers. |
+| `pager` | Calls your paging service. See [Paging](#paging). |
 | `incident-helper` | None. It answers questions in the thread. |
 
 kworkflow's [`alert-remediation`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/alert-remediation)
 shows the read and approval bindings.
+
+## Paging
+
+A page should be a tool call, because it must work when the model doesn't. kworkflow can't do that yet ([kworkflow#443](https://github.com/kworkflow-dev/kworkflow/issues/443)). It
+starts an agent named `pager`, 1 minute after a page opens and then every minute until someone answers. Until it can:
+
+- Make `pager` a small program and not a model. kagent runs your own program as an agent of the kind `byo`. It gets the
+  task's title, its ID and a link to answer it, and calls the paging service. We haven't tried this yet.
+- Send the task ID as the key that the paging service uses to spot repeats, so that ten calls make one page.
+- When someone answers, close the page in the paging service too. kworkflow doesn't tell the pager.
 
 ## Alertmanager
 
