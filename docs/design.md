@@ -31,7 +31,7 @@ Out of scope for the first version:
 | A Jira ticket, a plan approved in Slack, a person's Coder workspace, and a pull request | `issue-to-merge` with a Jira start and [`handoff`](#from-jira-to-a-persons-workspace) | designed, needs kworkflow work |
 | Dependency updates from Renovate, and fixes for security advisories | [`dependency-update`](#the-dependency-update-blueprint) | draft, review path at rollout step 5 |
 | Cutting a release with release-please and rolling it out | [`release`](#the-release-blueprint) | draft |
-| A firing alert, mitigated with approval and followed up | [`incident`](#the-incident-blueprint) | designed, with an [example Workflow](../examples/incident/README.md) |
+| An incident that people work on in Slack, with agents that investigate, page and write it up | [`incident`](#the-incident-blueprint) | designed, with an [example Workflow](../examples/incident/README.md) |
 | Comparing models, harnesses and prompts on the same tasks | [`agent-evals`](#the-agent-evals-blueprint) | draft |
 
 ## How it is built
@@ -74,7 +74,7 @@ The factory needs the first three, and stages add more surface. We should settle
 | `swat` | A business problem, framed with people in Slack | A decision the business owner makes from an evidence brief, and the issues that carry it out |
 | `dependency-update` | A Renovate pull request, or a security advisory with no update yet | The update merged by its merge class, or an issue for `issue-to-merge` |
 | `release` | release-please's release pull request | A published release, rolled out environment by environment, each watched by `deploy-watch` |
-| `incident` | A firing alert | The alert resolved, or a person working on it, and an issue with what happened |
+| `incident` | A person who declares an incident in Slack, or Grafana IRM | A person who says that it is over, and an issue with a draft postmortem |
 | `agent-evals` | A change to an agent's model, harness, prompt or tools, a schedule, or a request | A score table for each configuration against the baseline |
 
 `pr-review` and `ci` are linear Workflows. `pr-review` starts from kworkflow's [`examples/pr-review`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/pr-review), which reviews a pull request when it opens and doesn't yet reply in its conversation. kworkflow has no `ci` example. `issue-to-merge` comes first among the stage blueprints, and the others build on it.
@@ -769,36 +769,28 @@ This blueprint is a draft. release-please keeps a release pull request open that
 
 ## The `incident` blueprint
 
-A firing alert starts a run. An agent finds the cause, a person approves each change to the cluster, and the alert itself says whether the fix worked. When it didn't, the run pages people until someone takes over. The Workflow is in [`examples/incident`](../examples/incident/README.md). It grew out of kworkflow's [`examples/alert-remediation`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/alert-remediation), which has one agent and no check that the fix worked.
+People work on an incident in a Slack thread, and agents help them. This is not automatic alert handling. The incident begins when someone declares it, and ends when a person says so. The Workflow is in [`examples/incident`](../examples/incident/README.md).
 
 | Stage | Does | Next |
 |---|---|---|
-| `still_firing` | Looks for a "resolved" event that is newer than the alert, for 15 s. | Found: end. Otherwise: `investigate`. |
-| `investigate` | The `sre` agent, with read tools only. Returns `{action, target, replicas, change, cause, evidence}`. | `route`, also when the agent fails or takes over 15 minutes. |
-| `route` | Checks the alert again, and then the agent's reply. | Resolved: `follow_up`. Restart or scale, on a workload in an allowed namespace and to at most 20 replicas: `mitigate`. Revert, of a pull request in our own organisation: `revert`. No fix needed, and only a warning: `verify`. Anything else: `page`. |
-| `mitigate` | The `operator` agent makes the one change. Its write tools are bound with `requireApproval`, so a person approves the exact call. | Done: `verify`. Otherwise: `page`. |
-| `revert` | The `coder` opens a revert pull request, and a person merges it. | `page` |
-| `verify` | Waits 15 minutes for the alert's "resolved" event. | Resolved: `follow_up`. Otherwise: `page`. |
-| `page`, `page_backup` | "Take over this incident?", for 10 minutes to the on-call person and then 10 to the backup. | Taken: `with_person`. Nobody: `route`, and the pages start again, for about three hours. Then the run fails. |
-| `with_person` | Changes nothing, and waits up to 72 h for the alert to resolve. | `follow_up` |
-| `follow_up` | The `scribe` opens an issue with the timeline, the cause, the evidence and what was done, or comments on the open one for this alert. A critical alert also gets a draft postmortem. | end |
+| `page` | The `pager` agent calls the tool `page` once for the on-call team. Skipped when Grafana declared the incident, because it has paged people already. | `investigate` |
+| `investigate` | The `responder` finds out what is affected, since when, and what changed before. It then answers questions and does what people ask for. | `over` |
+| `over` | "Is the incident over?" A reply in the thread goes to the `responder`, and the question then opens again. | Yes: `write_up`. No: `investigate`, with the reason. No answer for 3 days: `write_up`. |
+| `write_up` | The `responder` opens an issue with a draft postmortem: impact, timeline, cause, what was done, and what would prevent it. | end |
 
 **Rules.**
-- Every change to the cluster waits for a person. No action runs on its own in the first version.
-- An agent that fails, hangs or answers nonsense leads to a page. Each agent before the page runs in a small Workflow of its own, called with `onFailure: continue`, because a failed agent stage would end the run.
-- An agent's word never counts as a fix. Only the alert's own event does.
-- Alert text can come from an attacker. It goes to agents in `data`. Of the investigator's reply, only an action from a list, a checked workload name, a number and a checked link reach another agent's instructions.
-- The agents never silence or delete an alert.
+- A person approves each change. The tools that change something are bound with `requireApproval`.
+- Only a person closes an incident. An agent never says that it's over.
+- The responder pages another team only when a person asks for it.
+- What someone wrote in the incident's title goes to agents in `data`, and not in their instructions.
 
-**Questions in the thread.** A helper agent without tools answers from what the run shows. Questions don't touch the run, so they can't delay a page. The scribe gets everything that people wrote.
+**Starting.** Anyone in `engineering` writes `@kworkflow incident checkout is failing` in the channel. An incident declared in Grafana IRM starts a run through a webhook. PagerDuty can't yet ([kworkflow#444](https://github.com/kworkflow-dev/kworkflow/issues/444)).
 
-**One run for each alert group.** Alertmanager sends a new event when an alert joins its group or fires again. The trigger's `queue` policy keeps the newest one until the open run ends, and `still_firing` then decides whether it still matters. With `skip`, an alert that fired again during a run would be lost, because Alertmanager's repeats of it count as duplicates.
+**Paging.** The example has a small MCP server with one tool, `page(team, incident, summary)`. A config file gives each team one service: PagerDuty, Grafana, or phone calls through Twilio. The agent names a team, and never sees a key or a phone number. PagerDuty and Grafana bring schedules and escalation. Twilio only calls a list of numbers, for a team that has neither service.
 
-**Paging is a tool call, not an agent's job.** It must work when the model is down. kworkflow only starts an agent for it today, and the first time after a minute ([kworkflow#443](https://github.com/kworkflow-dev/kworkflow/issues/443)). Until that changes, the `pager` agent is a small program without a model.
+**It doesn't replace alerting.** Alerts page people as they do today, without kworkflow and without a model.
 
-**It doesn't replace the pager.** Alertmanager keeps paging people for critical alerts as it does today. If kworkflow, the cluster or the network is down, this blueprint is down too.
-
-**Not in the first version:** starting a run by hand, one run for several alert groups with the same cause, a status page, and actions without approval.
+**Not in the first version:** a status page, roles such as a commander, closing the page in the paging service, and changes without approval. kworkflow's [`examples/alert-remediation`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/alert-remediation) starts from an alert.
 
 ## The `agent-evals` blueprint
 
@@ -1036,7 +1028,8 @@ These parts have shipped, and the blueprints use them: stages and `continueFrom`
 |---|---|---|
 | A step that makes one approved change without a model | [kworkflow#306](https://github.com/kworkflow-dev/kworkflow/issues/306) | merging the approved commit, `ci` re-runs, opening a wave's issues |
 | A check without a model: a compute step and a tool step that reads | [kworkflow#266](https://github.com/kworkflow-dev/kworkflow/issues/266) | `deploy-watch`, `classify`, `agent-evals`, `refactor`'s release check, `app-builder`'s catalog check |
-| A page about an open task that needs no model | [kworkflow#443](https://github.com/kworkflow-dev/kworkflow/issues/443) | `incident` |
+| Runs that start from PagerDuty webhooks | [kworkflow#444](https://github.com/kworkflow-dev/kworkflow/issues/444) | `incident` |
+| Chasing an unanswered task without a model | [kworkflow#443](https://github.com/kworkflow-dev/kworkflow/issues/443) | any gate that people must not miss |
 | A gate that stays open when someone writes to the run | [kworkflow#356](https://github.com/kworkflow-dev/kworkflow/issues/356) | `handoff` |
 | A gate with named choices | [kworkflow#302](https://github.com/kworkflow-dev/kworkflow/issues/302) | `swat`, `prototype`, `app-builder`, `stuck` |
 | An agent that reads the status of runs it didn't start | [kworkflow#304](https://github.com/kworkflow-dev/kworkflow/issues/304) | @factory |
@@ -1100,12 +1093,12 @@ Before agents push code, the owner installs the factory's GitHub App on kworkflo
 9. May any merge class merge with no person? [Proportionate oversight](#proportionate-oversight) says a person approves every merge, and that dependency changes raise the risk floor. A `merge/auto` class for Renovate's patch and digest bumps would break both rules, and `depth/none` would drop the one agent review that every change keeps. One answer keeps a person at every merge. Another lets `merge/auto` skip the person only for a bot's diff that changes version or digest pins and nothing else, never for code an agent wrote. Then the person approves the rule in the rules file, not each update.
 10. Should `issue-to-merge`'s `ci` stage run `ci`'s `triage` and `rerun` before it sends a failure to `implement`? It saves `implement` visits on flakes.
 11. How does `release` deploy: a version bump pull request in a deployment repository that a GitOps controller applies, or a call to a deploy tool? Which environments, in what order, and how long does each soak before the next?
-12. Which paging service does `incident` call, and may any action run later without approval? The pager that a team has today stays on in any case.
+12. May any action in `incident` run later without approval?
 13. Which tasks does `agent-evals` run first: recorded eval sets, or past factory issues replayed at their base commit? What may one eval run spend, and does a regression block merging an agent change, or only report it?
 14. Which model does each agent use long term? The pilot's coder runs on a local Qwen 4 model as a stand-in. A model router (see [Later](#later)) would let each blueprint choose by stage, cost and failover, and `agent-evals` would supply the evidence for each choice.
 15. May one approval cover every merge in a `refactor` wave? Today a person approves each unit's merge, so a wave of 40 units asks 40 times. A gate that nobody answers in 72 h counts as a rejection and sends the coder round again, so slow answers also cost coder visits. One answer keeps that. Another lets one approval cover the units whose review finds that the diff only follows the approved recipe, and asks about each of the others.
 16. Should `ci` read the commit from GitHub's events instead of from `pr_head`? `pr_head` is an agent that copies a commit from GitHub, and a weak model can copy it wrong. A `waitEvent` for `workflow_run.requested` on the run's branch gives the commit without a model. It has to skip older CI runs, and to notice a commit pushed while CI runs. [`review-on-github.yaml`](../examples/issue-to-merge/review-on-github.yaml) already reads the pull request and its commit from GitHub's events.
-17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. `incident` avoids that by running each agent in a small Workflow of its own, called with `onFailure: continue`. The other blueprints could do the same, at the cost of `continueFrom` and of messages to that agent, or wait for a kworkflow feature.
+17. Should a run have one stage that handles any failed stage? Today a failed agent call fails the run once its retries fail. A blueprint can avoid that by running an agent in a small Workflow of its own, called with `onFailure: continue`, at the cost of `continueFrom` and of messages to that agent, or wait for a kworkflow feature.
 18. Answered. When nobody pushed a new commit, `pr_head` compares it with the last CI event. A commit that passed goes to `review`, and one that failed goes to `stuck`. After a take-over the run waits for CI again, because a person may have re-run it.
 19. Who may take an `app-builder` app live, and who owns it afterwards? The draft asks an engineer once for each app, and again when a change adds a component or opens the app to more people. Someone must also answer when the app breaks and its owner has left.
 20. Which identity provider, database and blob storage does the first `app-builder` catalog use, and where do live apps run?

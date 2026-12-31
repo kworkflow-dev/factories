@@ -1,0 +1,107 @@
+# The pager's MCP server and the agent that calls it. Build and push the image first, see the README.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pager
+  namespace: kagent
+spec:
+  # It remembers in memory whom it paged, so run one.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: pager}
+  template:
+    metadata:
+      labels: {app: pager}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: pager
+          image: YOUR-REGISTRY/pager:1
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            tcpSocket: {port: 8000}
+          envFrom:
+            # Only for Twilio: TWILIO_ACCOUNT_SID, TWILIO_API_KEY, TWILIO_API_SECRET and TWILIO_FROM.
+            - secretRef:
+                name: pager-twilio
+                optional: true
+          volumeMounts:
+            - name: teams
+              mountPath: /etc/pager
+              readOnly: true
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 96Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: teams
+          secret:
+            secretName: pager-teams
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pager
+  namespace: kagent
+spec:
+  selector: {app: pager}
+  ports:
+    - port: 8000
+---
+# The server has no login, so only pods in its own namespace may call it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pager
+  namespace: kagent
+spec:
+  podSelector:
+    matchLabels: {app: pager}
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 8000
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: pager
+  namespace: kagent
+spec:
+  description: Pages a team through PagerDuty, Grafana or a phone call
+  protocol: STREAMABLE_HTTP
+  url: http://pager.kagent.svc.cluster.local:8000/mcp
+  timeout: 120s
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: pager
+  namespace: kagent
+spec:
+  template:
+    inline:
+      modelConfig:
+        name: default-model-config
+      description: Pages the on-call person.
+      systemPrompt: >-
+        You page people about an incident with the page tool. Repeat what the tool says, and never say that
+        somebody was paged when the tool failed.
+      tools:
+        - mcp:
+            server:
+              kind: RemoteMCPServer
+              name: pager
+            tools: [page]
+  harnessRef:
+    # A Harness as in kworkflow's alert-remediation example.
+    name: YOUR-HARNESS

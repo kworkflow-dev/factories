@@ -1,344 +1,109 @@
-# A firing alert starts a run. An agent finds the cause, a person approves each change to the cluster, and
-# the alert itself says whether the fix worked. When it didn't, the on-call person takes over.
-apiVersion: kworkflow.dev/v1alpha1
-kind: EventSource
-metadata:
-  name: alerts
-spec:
-  webhook:
-    profile: alertmanager
-    secretRef:
-      name: alertmanager-hook
-      keys: [current]
-  correlation:
-    keys:
-      # Alertmanager's group key, which stays the same when alerts join the group or resolve.
-      group: ${{ event.subject }}
----
+# Someone declares an incident in Slack, or Grafana does. The run pages the on-call person and investigates with
+# the people in the thread. It ends when a person says that the incident is over, with a draft postmortem.
 apiVersion: kworkflow.dev/v1alpha1
 kind: Workflow
 metadata:
   name: incident
 spec:
   humanPolicies:
-    oncall:
+    responders:
       groups: [oncall]
-      deadline: 10m
-      # The pager calls the paging service, first after a minute. It needs no model, see the README.
-      remind: &pager
-        every: 1m
-        agentRef:
-          name: pager
-    backup:
-      groups: [oncall-backup]
-      deadline: 10m
-      remind: *pager
+      deadline: 72h
+  allowedStarters:
+    groups: [engineering]
+    requests:
+      - text: incident <summary:text>
   conversation:
-    title: ${{ input.severity }} ${{ input.alertname }}
-    # Answers questions in the thread from what the run shows. It has no tools, and a question never holds up
-    # the run. The write-up at the end gets everything people wrote.
-    agent:
-      name: incident-helper
+    title: "Incident: ${{ input.summary }}"
+    # A reply in the thread goes to the responder, also while the run asks whether the incident is over.
+    messagesTo: [investigate, write_up]
     allowedSenders:
-      policies: [oncall, backup]
-  start: still_firing
+      groups: [engineering, oncall]
+  start: page
   stages:
-    # The trigger can start this run after the alert has resolved, because it waits for the last run to end.
-    still_firing:
-      description: Check that the alert still fires
-      timeout: 15s
-      waitEvent:
-        sourceRef: &alerts
-          name: alerts
-        correlation: &group
-          key: group
-          value: ${{ input.group }}
-        # Every alert has ended, and later than the newest one began. An older outage doesn't count.
-        filter: &resolved >-
-          event.type == 'alertmanager.resolved' &&
-          input.startsAt.all(s, event.data.alerts.exists(a, timestamp(a.endsAt) > timestamp(s)))
-        onTimeout: continue
-      next:
-        - when: steps.still_firing.output.events.size() > 0
-          to: end
-        - to: investigate
-    # Each agent runs in a Workflow of its own, so that one that fails or hangs leads to a page.
-    investigate:
-      description: Find the cause
-      maxVisits: 1
-      timeout: 15m
-      workflow:
-        workflowRef:
-          name: incident-investigate
-        input:
-          title: Cause of ${{ input.alertname }}
-          alerts: ${{ input.alerts }}
-        onFailure: continue
-      report: >-
-        ${{ cel.bind(t, steps.investigate.output.?result.?data.?cause.orValue('unknown'), type(t) == string ? t : '') }}
-      next:
-        - to: route
-    # Comes back here when nobody answers a page, in case the alert resolved meanwhile.
-    route:
-      description: Decide what to do
-      maxVisits: 10
-      timeout: 5s
-      waitEvent:
-        sourceRef: *alerts
-        correlation: *group
-        filter: *resolved
-        onTimeout: continue
-      next:
-        - when: steps.route.output.events.size() > 0
-          to: follow_up
-        - when: steps.page.visits > 0
-          to: page
-        # A critical alert that the agent finds harmless still gets a person at once.
-        - when: steps.investigate.output.?result.?data.?action.orValue('') == 'none' && input.severity != 'critical'
-          to: verify
-        # Only a pull request of our own organization, and nothing after its number.
-        - when: >-
-            steps.investigate.output.?result.?data.?action.orValue('') == 'revert' &&
-            cel.bind(c, steps.investigate.output.?result.?data.?change.orValue(''), type(c) == string &&
-            c.startsWith('https://github.com/' + input.org + '/') &&
-            c.matches('^https://github[.]com/[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+/pull/[0-9]+$'))
-          to: revert
-        - when: >-
-            steps.investigate.output.?result.?data.?action.orValue('') in ['restart', 'scale'] &&
-            cel.bind(t, steps.investigate.output.?result.?data.?target.orValue(''), type(t) == string &&
-            t.matches('^[a-z0-9-]+/(deployment|statefulset|daemonset)/[a-z0-9.-]+$') &&
-            t.split('/')[0] in input.namespaces) &&
-            (steps.investigate.output.?result.?data.?action.orValue('') == 'restart' || cel.bind(r, steps.investigate.output.?result.?data.?replicas.orValue(''),
-            type(r) in [int, double] && r >= 1 && r <= 20))
-          to: mitigate
-        # Not sure, a reply that makes no sense, or no reply.
-        - to: page
-    # The operator's write tools are bound with requireApproval, so a person sees and approves each call.
-    mitigate:
-      description: Apply the fix, with approval
-      maxVisits: 1
-      timeout: 30m
-      workflow:
-        workflowRef:
-          name: incident-mitigate
-        input:
-          title: Fix for ${{ input.alertname }}
-          action: >-
-            ${{ steps.investigate.output.?result.?data.action.value() + ' ' + steps.investigate.output.?result.?data.target.value() +
-            (steps.investigate.output.?result.?data.action.value() == 'scale' ? ' to ' + string(int(steps.investigate.output.?result.?data.replicas.value())) + ' replicas' : '') }}
-          cause: &cause >-
-            ${{ cel.bind(t, steps.investigate.output.?result.?data.?cause.orValue('unknown'), type(t) == string ? t : '') }}
-        onFailure: continue
-      next:
-        - when: steps.mitigate.output.?result.?data.?done.orValue(false) == true
-          to: verify
-        - to: page
-    # Opens the revert, and a person merges it.
-    revert:
-      description: Open a revert pull request
-      maxVisits: 1
-      timeout: 25m
-      workflow:
-        workflowRef:
-          name: incident-revert
-        input:
-          title: Revert for ${{ input.alertname }}
-          change: ${{ steps.investigate.output.?result.?data.change.value() }}
-          cause: *cause
-        onFailure: continue
-      next:
-        - to: page
-    # The alert decides whether it worked, and not an agent.
-    verify:
-      description: Wait for the alert to resolve
-      maxVisits: 1
-      timeout: 15m
-      waitEvent:
-        sourceRef: *alerts
-        correlation: *group
-        filter: *resolved
-        onTimeout: continue
-      next:
-        - when: steps.verify.output.events.size() > 0
-          to: follow_up
-        - to: page
     page:
       description: Page the on-call person
-      maxVisits: 10
-      approval:
-        policy: oncall
-        title: Take over this incident?
-        body: &brief >-
-          ${{ [input.severity + ' ' + input.alertname,
-          'Likely cause: ' + cel.bind(t, steps.investigate.output.?result.?data.?cause.orValue('unknown'), type(t) == string ? t : ''),
-          'Fix tried: ' + (steps.mitigate.visits > 0 ? steps.mitigate.output.?result.?text.orValue('It failed.') : 'none'),
-          'Revert: ' + (steps.revert.visits > 0 ? steps.revert.output.?result.?text.orValue('It failed.') : 'none')].join('\n\n') }}
-        onReject: continue
-      next:
-        - when: steps.page.output.approved
-          to: with_person
-        - to: page_backup
-    # Nobody here either: check the alert and page the first person again, for about three hours.
-    page_backup:
-      description: Page the backup
-      maxVisits: 10
-      approval:
-        policy: backup
-        title: The on-call person didn't take this incident. Take it over?
-        body: *brief
-        onReject: continue
-      next:
-        - when: steps.page_backup.output.approved
-          to: with_person
-        - to: route
-    # From here on, the run changes nothing. It ends when the alert resolves, with nothing to click, so that it
-    # doesn't hold up a run for the next outage.
-    with_person:
-      description: A person works on it, until the alert resolves
       maxVisits: 1
-      timeout: 72h
-      waitEvent:
-        sourceRef: *alerts
-        correlation: *group
-        filter: *resolved
-        onTimeout: continue
+      if: input.?page.orValue('yes') == 'yes'
+      timeout: 5m
+      agent:
+        agentRef:
+          name: pager
+        message: >-
+          Call the page tool once, with team "oncall", and with the incident and the summary from the data. Then
+          say in one sentence who was paged, or what went wrong.
+        data: &incident
+          incident: ${{ run.id }}
+          summary: ${{ input.summary }}
+        policy: responders
+      report: ${{ steps.page.output.text }}
       next:
-        - to: follow_up
-    follow_up:
-      description: Write up what happened
+        - to: investigate
+    # The responder's tools that change something are bound with requireApproval, so a person sees each call.
+    investigate:
+      description: Investigate and help
+      maxVisits: 50
+      timeout: 2h
+      agent:
+        agentRef:
+          name: responder
+        message: >-
+          Help the people in this thread with the incident in the data. First find out what is affected, since
+          when, and what changed before it began. Then answer what they ask, and do what they ask for. Say what
+          you know, what is a guess, and which next step you suggest. Be brief. Page another team only when a
+          person asks for it.
+        data:
+          <<: *incident
+          notOver: "${{ steps.over.output.?reason.orValue('') }}"
+        continueFrom: investigate
+        policy: responders
+      report: ${{ steps.investigate.output.replies.last().value().text }}
+      next:
+        - to: over
+    over:
+      description: Decide that it's over
+      maxVisits: 50
+      approval:
+        policy: responders
+        title: Is the incident over?
+        body: Approve when it is. Until then, reply in the thread to go on.
+        onReject: continue
+      next:
+        # An incident that everybody forgot to close gets its postmortem too.
+        - when: steps.over.output.approved || steps.over.output.?timedOut.orValue(false)
+          to: write_up
+        - to: investigate
+    write_up:
+      description: Draft the postmortem
       maxVisits: 1
       timeout: 30m
       agent:
         agentRef:
-          name: scribe
+          name: responder
+        # It has the whole conversation in its session.
+        continueFrom: investigate
         message: >-
-          Write up the incident in ${{ input.repo }}, and nowhere else. When an open issue already covers the same
-          alert, add a comment there. Otherwise open an issue. Say what happened and when, the cause, the evidence,
-          what was done, and what would prevent it. Say what is a guess. When resolved is false, say that the alert
-          still fires. When the severity is critical, add a draft postmortem for a person to finish. Ask nobody a
-          question. Reply with JSON {issue}.
+          The incident is closed. Open one issue in YOUR-ORG/YOUR-REPO with a draft postmortem of the incident in the data. Give the impact,
+          a timeline, the cause, what was done, and what would prevent it. Say what is a guess. Blame nobody.
+          Reply with the link to the issue.
         data:
-          alerts: ${{ input.alerts }}
-          severity: ${{ input.severity }}
-          resolved: ${{ steps.with_person.status != 'timed_out' }}
-          investigation: "${{ steps.investigate.output.?result.?text.orValue('The agent failed.') }}"
-          fix: "${{ steps.mitigate.output.?result.?text.orValue('') }}"
-          revert: "${{ steps.revert.output.?result.?text.orValue('') }}"
-          takenBy: "${{ steps.page_backup.output.?approved.orValue(false) ? steps.page_backup.output.responder : steps.page.output.?approved.orValue(false) ? steps.page.output.responder : '' }}"
-        policy: oncall
-      report: "${{ steps.follow_up.output.?text.orValue('') }}"
+          <<: *incident
+          closedBy: "${{ steps.over.output.approved ? steps.over.output.responder : 'nobody, after 3 days without an answer' }}"
+        policy: responders
+      report: ${{ steps.write_up.output.text }}
       next:
         - to: end
-  output:
-    issue: "${{ steps.follow_up.output.?data.?issue.orValue('') }}"
 ---
+# Grafana IRM posts here when someone declares an incident there. See the README for its settings.
 apiVersion: kworkflow.dev/v1alpha1
-kind: Workflow
+kind: EventSource
 metadata:
-  name: incident-investigate
+  name: incidents
 spec:
-  humanPolicies:
-    oncall:
-      groups: [oncall]
-      deadline: 10m
-      remind:
-        every: 1m
-        agentRef:
-          name: pager
-  allowedStarters:
-    workflows: [incident]
-  conversation:
-    place: whenNeeded
-    title: ${{ input.title }}
-  steps:
-    - name: work
-      description: Find the cause
-      timeout: 10m
-      agent:
-        agentRef:
-          name: sre
-        message: >-
-          An alert is firing. The data has its labels and text. Find the cause. Read the workload's state, events,
-          logs and metrics, and the deploys that reached it before the alert began. Change nothing, and ask
-          nobody a question. Reply with JSON {action, target, replicas, change, cause, evidence}. The action is
-          none when it needs no fix, restart or scale when that fixes it, revert when a recent change caused it,
-          and escalate when you aren't sure. The target is the workload as namespace/kind/name, and replicas is
-          the number to scale to. The change is the link to the pull request to revert.
-        data:
-          alerts: ${{ input.alerts }}
-        policy: oncall
-  output:
-    data: ${{ steps.work.output.data }}
-    text: ${{ steps.work.output.text }}
----
-apiVersion: kworkflow.dev/v1alpha1
-kind: Workflow
-metadata:
-  name: incident-mitigate
-spec:
-  humanPolicies:
-    oncall:
-      groups: [oncall]
-      deadline: 10m
-      remind:
-        every: 1m
-        agentRef:
-          name: pager
-  allowedStarters:
-    workflows: [incident]
-  conversation:
-    place: whenNeeded
-    title: ${{ input.title }}
-  steps:
-    - name: work
-      description: Apply the fix, with approval
-      timeout: 25m
-      agent:
-        agentRef:
-          name: operator
-        message: >-
-          Do exactly one thing, ${{ input.action }}. When the approver says no, stop, and don't ask again. Reply
-          with JSON {done, summary}, where done is true only when the change was made.
-        data:
-          cause: ${{ input.cause }}
-        policy: oncall
-  output:
-    data: ${{ steps.work.output.data }}
-    text: ${{ steps.work.output.text }}
----
-apiVersion: kworkflow.dev/v1alpha1
-kind: Workflow
-metadata:
-  name: incident-revert
-spec:
-  humanPolicies:
-    oncall:
-      groups: [oncall]
-      deadline: 10m
-      remind:
-        every: 1m
-        agentRef:
-          name: pager
-  allowedStarters:
-    workflows: [incident]
-  conversation:
-    place: whenNeeded
-    title: ${{ input.title }}
-  steps:
-    - name: work
-      description: Open a revert pull request
-      timeout: 20m
-      agent:
-        agentRef:
-          name: coder
-        message: >-
-          Open a pull request that reverts ${{ input.change }}, and don't merge it. Reply with JSON {pr}.
-        data:
-          cause: ${{ input.cause }}
-        policy: oncall
-  output:
-    data: ${{ steps.work.output.data }}
-    text: ${{ steps.work.output.text }}
+  direct:
+    secretRef:
+      name: incidents-hook
+      keys: [current]
 ---
 apiVersion: kworkflow.dev/v1alpha1
 kind: WorkflowTrigger
@@ -349,26 +114,9 @@ spec:
     name: incident
   sources:
     - eventSourceRef:
-        name: alerts
-  filter: >-
-    event.type == 'alertmanager.firing' &&
-    event.data.alerts.exists(a, a.status == 'firing' && a.labels.?severity.orValue('') in ['warning', 'critical'])
-  # One run for each alert group. An alert that fires again during a run waits, and then still_firing decides.
-  concurrency:
-    group: incident
-    key: ${{ event.subject }}
-    policy: queue
+        name: incidents
+  filter: event.type == 'incident.declared'
   input:
-    # Where the scribe opens issues.
-    repo: YOUR-ORG/YOUR-REPO
-    group: ${{ event.subject }}
-    # Whose pull requests the coder may revert, and in which namespaces the operator may change something.
-    org: YOUR-ORG
-    namespaces: ${{ ['YOUR-NAMESPACE'] }}
-    # An alert's text can come from an attacker, so only a plain name gets into titles.
-    alertname: >-
-      ${{ cel.bind(n, event.data.commonLabels.?alertname.orValue(''), n.matches('^[a-zA-Z0-9_ -]{1,80}$') ? n : 'alerts') }}
-    # A group can hold both, and the worst one counts.
-    severity: "${{ event.data.alerts.exists(a, a.status == 'firing' && a.labels.?severity.orValue('') == 'critical') ? 'critical' : 'warning' }}"
-    startsAt: ${{ event.data.alerts.filter(a, a.status == 'firing').map(a, a.startsAt) }}
-    alerts: "${{ event.data.alerts.filter(a, a.status == 'firing').map(a, {'labels': a.labels, 'annotations': a.annotations, 'startsAt': a.startsAt}) }}"
+    summary: ${{ event.data.summary }}
+    # Grafana has paged people already.
+    page: "no"
