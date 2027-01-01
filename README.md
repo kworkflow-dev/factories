@@ -12,7 +12,7 @@ and [kagent](https://github.com/kagent-dev/kagent).
 - **Issue to pull request** works, but not from this repository. It is a plain Workflow in a maintainer's own
   cluster. It has taken [an issue](https://github.com/kworkflow-dev/kworkflow/issues/238) to
   [a pull request](https://github.com/kworkflow-dev/kworkflow/pull/239) that a person merged. It moves here as
-  [`request-to-pr`](ISSUE_request-to-pr), once kworkflow has a command that tests a Workflow.
+  [`request-to-pr`](https://github.com/kworkflow-dev/factories/issues/6), once kworkflow has a command that tests a Workflow.
   kworkflow's [`pull-request-feedback`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/pull-request-feedback)
   example has the same shape, and you can use it now with your own agents.
 - **[The incident example](examples/incident/README.md)** is here to try. Someone declares an incident in Slack,
@@ -27,25 +27,25 @@ that nobody has scheduled. Each has its design in its issue.
 
 | Factory | What it is for |
 |---|---|
-| [`request-to-pr`](ISSUE_request-to-pr) | Takes a request to a reviewed pull request. Other factories build on it. |
-| [`refactor`](ISSUE_refactor) | Makes one change across many repositories, in waves. |
-| [`ai-dlc`](ISSUE_ai-dlc) | Turns a conversation into an approved intent, splits it into units and builds each one. |
-| [`pr-review`](ISSUE_pr-review) | Reviews pull requests that people open, and answers questions about the review. |
-| [`ci`](ISSUE_ci) | Tells a flaky CI failure from a real one. |
-| [`dependency-update`](ISSUE_dependency-update) | Reviews dependency updates, and fixes what they break. |
-| [`release`](ISSUE_release) | Writes release notes, and rolls a release out one environment at a time. |
-| [`deploy-watch`](ISSUE_deploy-watch) | Watches the metrics after a deploy, and proposes a revert. |
-| [`incident`](ISSUE_incident) | Helps people through an incident. The example above is its first version. |
+| [`request-to-pr`](https://github.com/kworkflow-dev/factories/issues/6) | Takes a request to a reviewed pull request. Other factories build on it. |
+| [`refactor`](https://github.com/kworkflow-dev/factories/issues/7) | Makes one change across many repositories, in waves. |
+| [`ai-dlc`](https://github.com/kworkflow-dev/factories/issues/8) | Turns a conversation into an approved intent, splits it into units and builds each one. |
+| [`pr-review`](https://github.com/kworkflow-dev/factories/issues/9) | Reviews pull requests that people open, and answers questions about the review. |
+| [`ci`](https://github.com/kworkflow-dev/factories/issues/10) | Tells a flaky CI failure from a real one. |
+| [`dependency-update`](https://github.com/kworkflow-dev/factories/issues/11) | Reviews dependency updates, and fixes what they break. |
+| [`release`](https://github.com/kworkflow-dev/factories/issues/12) | Writes release notes, and rolls a release out one environment at a time. |
+| [`deploy-watch`](https://github.com/kworkflow-dev/factories/issues/13) | Watches the metrics after a deploy, and proposes a revert. |
+| [`incident`](https://github.com/kworkflow-dev/factories/issues/14) | Helps people through an incident. The example above is its first version. |
 | [`prototype`](https://github.com/kworkflow-dev/factories/issues/2) | Puts a designer's idea in a test environment, and shares it. |
-| [`app-builder`](ISSUE_app-builder) | Builds a small app from approved components, for people who aren't engineers. |
-| [`swat`](ISSUE_swat) | Has several agents study a business problem, for a decision that a person makes. |
-| [`agent-evals`](ISSUE_agent-evals) | Compares models, prompts and tools on the same tasks. |
+| [`app-builder`](https://github.com/kworkflow-dev/factories/issues/15) | Builds a small app from approved components, for people who aren't engineers. |
+| [`swat`](https://github.com/kworkflow-dev/factories/issues/16) | Has several agents study a business problem, for a decision that a person makes. |
+| [`agent-evals`](https://github.com/kworkflow-dev/factories/issues/17) | Compares models, prompts and tools on the same tasks. |
 
 ## Where to look next
 
 - [docs/design.md](docs/design.md) says how a factory is built and what each one promises.
 - [The open issues](https://github.com/kworkflow-dev/factories/issues) also hold ideas that several factories share,
-  such as [a Jira start](ISSUE_jira-start) and [how much oversight a change gets](ISSUE_proportionate-oversight).
+  such as [a Jira start](https://github.com/kworkflow-dev/factories/issues/23) and [how much oversight a change gets](https://github.com/kworkflow-dev/factories/issues/18).
 - [kworkflow's examples](https://github.com/kworkflow-dev/kworkflow/tree/main/examples) have Workflows to try today.
 
 ## License

@@ -37,7 +37,7 @@ A start turns an event or a person's message into the input of a core. A core ca
 | A GitHub issue | A `WorkflowTrigger` filters the webhook's events, such as a label on an issue, and maps them to the input. | First |
 | A Slack message | The Workflow lists phrases in `allowedStarters.requests`, such as `fix issue <issue:number>`. kworkflow matches them without a model, and the run starts as the person who wrote the message. | First |
 | Another Workflow | A `workflow` step starts the core and waits for its result. Both are in one namespace. | First |
-| A Jira ticket | kworkflow has no source for Jira's webhooks. See [the issue](ISSUE_jira-start). | When somebody needs it |
+| A Jira ticket | kworkflow has no source for Jira's webhooks. See [the issue](https://github.com/kworkflow-dev/factories/issues/23). | When somebody needs it |
 
 Two starts can name the same work, such as a label and a message about one issue. The trigger and the Workflow use the
 same concurrency key, so only one run is open for it.
@@ -48,7 +48,7 @@ The core is the Workflow that does the work. It reads only its input, so it does
 enforces part of this rule: a Workflow that people, agents or other Workflows may start can't read the event that
 started it.
 
-[`request-to-pr`](ISSUE_request-to-pr) is the core that most factories need:
+[`request-to-pr`](https://github.com/kworkflow-dev/factories/issues/6) is the core that most factories need:
 
 1. A planner reads the request and writes a plan.
 2. A person approves the plan, asks about it or rejects it.
@@ -56,8 +56,8 @@ started it.
 4. Reviews, comments and failed CI runs go back to the coder, which continues its conversation.
 5. A person merges the pull request, and the run ends.
 
-A bigger core calls a smaller one. [`ai-dlc`](ISSUE_ai-dlc) agrees on an intent with people and splits it into units.
-Then it calls `request-to-pr` for each unit, in waves. [`refactor`](ISSUE_refactor) does the same for one change in
+A bigger core calls a smaller one. [`ai-dlc`](https://github.com/kworkflow-dev/factories/issues/8) agrees on an intent with people and splits it into units.
+Then it calls `request-to-pr` for each unit, in waves. [`refactor`](https://github.com/kworkflow-dev/factories/issues/7) does the same for one change in
 many repositories. Neither has a coding loop of its own.
 
 ### The settings
@@ -131,9 +131,9 @@ that needs two people gives the two approvals to groups that share no member.
 
 Some ideas apply to several factories and have issues of their own:
 
-- [how much oversight a change gets](ISSUE_proportionate-oversight)
-- [taking over from an agent in a workspace](ISSUE_handoff)
-- [screenshots and recordings as proof of work](ISSUE_proof-of-work)
-- [an agent in Slack that starts runs](ISSUE_coordinator)
-- [which model each agent uses, and what it may spend](ISSUE_models)
-- [a Jira start](ISSUE_jira-start)
+- [how much oversight a change gets](https://github.com/kworkflow-dev/factories/issues/18)
+- [taking over from an agent in a workspace](https://github.com/kworkflow-dev/factories/issues/19)
+- [screenshots and recordings as proof of work](https://github.com/kworkflow-dev/factories/issues/20)
+- [an agent in Slack that starts runs](https://github.com/kworkflow-dev/factories/issues/21)
+- [which model each agent uses, and what it may spend](https://github.com/kworkflow-dev/factories/issues/22)
+- [a Jira start](https://github.com/kworkflow-dev/factories/issues/23)

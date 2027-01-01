@@ -2,7 +2,7 @@
 
 People work on an incident, and agents help them. Someone writes `@kworkflow incident checkout is failing` in Slack. The run
 pages the on-call person, investigates, and answers and acts in the thread. When a person says that it's over, an
-agent drafts the postmortem. The [incident issue](ISSUE_incident) has the plan and the open questions.
+agent drafts the postmortem. The [incident issue](https://github.com/kworkflow-dev/factories/issues/14) has the plan and the open questions.
 
 - [`incident.yaml`](incident.yaml) has the Workflow, and an EventSource and a trigger for incidents that Grafana
   declares.
