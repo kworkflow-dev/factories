@@ -1,0 +1,122 @@
+# Someone declares an incident in Slack, or Grafana does. The run pages the on-call person and investigates with
+# the people in the thread. It ends when a person says that the incident is over, with a draft postmortem.
+apiVersion: kworkflow.dev/v1alpha1
+kind: Workflow
+metadata:
+  name: incident
+spec:
+  humanPolicies:
+    responders:
+      groups: [oncall]
+      deadline: 72h
+  allowedStarters:
+    groups: [engineering]
+    requests:
+      - text: incident <summary:text>
+  conversation:
+    title: "Incident: ${{ input.summary }}"
+    # A reply in the thread goes to the responder, also while the run asks whether the incident is over.
+    messagesTo: [investigate, write_up]
+    allowedSenders:
+      groups: [engineering, oncall]
+  start: page
+  stages:
+    page:
+      description: Page the on-call person
+      maxVisits: 1
+      if: input.?page.orValue('yes') == 'yes'
+      timeout: 5m
+      agent:
+        agentRef:
+          name: pager
+        message: >-
+          Call the page tool once, with team "oncall", and with the incident and the summary from the data. Then
+          say in one sentence who was paged, or what went wrong.
+        data: &incident
+          incident: ${{ run.id }}
+          summary: ${{ input.summary }}
+        policy: responders
+      report: ${{ steps.page.output.text }}
+      next:
+        - to: investigate
+    # The responder's tools that change something are bound with requireApproval, so a person sees each call.
+    investigate:
+      description: Investigate and help
+      maxVisits: 50
+      timeout: 2h
+      agent:
+        agentRef:
+          name: responder
+        message: >-
+          Help the people in this thread with the incident in the data. First find out what is affected, since
+          when, and what changed before it began. Then answer what they ask, and do what they ask for. Say what
+          you know, what is a guess, and which next step you suggest. Be brief. Page another team only when a
+          person asks for it.
+        data:
+          <<: *incident
+          notOver: "${{ steps.over.output.?reason.orValue('') }}"
+        continueFrom: investigate
+        policy: responders
+      report: ${{ steps.investigate.output.replies.last().value().text }}
+      next:
+        - to: over
+    over:
+      description: Decide that it's over
+      maxVisits: 50
+      approval:
+        policy: responders
+        title: Is the incident over?
+        body: Approve when it is. Until then, reply in the thread to go on.
+        onReject: continue
+      next:
+        # An incident that everybody forgot to close gets its postmortem too.
+        - when: steps.over.output.approved || steps.over.output.?timedOut.orValue(false)
+          to: write_up
+        - to: investigate
+    write_up:
+      description: Draft the postmortem
+      maxVisits: 1
+      timeout: 30m
+      agent:
+        agentRef:
+          name: responder
+        # It has the whole conversation in its session.
+        continueFrom: investigate
+        message: >-
+          The incident is closed. Open one issue in YOUR-ORG/YOUR-REPO with a draft postmortem of the incident in the data. Give the impact,
+          a timeline, the cause, what was done, and what would prevent it. Say what is a guess. Blame nobody.
+          Reply with the link to the issue.
+        data:
+          <<: *incident
+          closedBy: "${{ steps.over.output.approved ? steps.over.output.responder : 'nobody, after 3 days without an answer' }}"
+        policy: responders
+      report: ${{ steps.write_up.output.text }}
+      next:
+        - to: end
+---
+# Grafana IRM posts here when someone declares an incident there. See the README for its settings.
+apiVersion: kworkflow.dev/v1alpha1
+kind: EventSource
+metadata:
+  name: incidents
+spec:
+  direct:
+    secretRef:
+      name: incidents-hook
+      keys: [current]
+---
+apiVersion: kworkflow.dev/v1alpha1
+kind: WorkflowTrigger
+metadata:
+  name: incident
+spec:
+  workflowRef:
+    name: incident
+  sources:
+    - eventSourceRef:
+        name: incidents
+  filter: event.type == 'incident.declared'
+  input:
+    summary: ${{ event.data.summary }}
+    # Grafana has paged people already.
+    page: "no"
