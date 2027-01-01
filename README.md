@@ -1,12 +1,52 @@
-# software-factory
+# factories
 
-Reusable blueprints for running a software development lifecycle with agents on
-[kworkflow](https://github.com/kworkflow-dev/kworkflow) and [kagent](https://github.com/kagent-dev/kagent).
-Each blueprint is a Helm chart in an OCI registry. It installs the workflows and agents for one
-part of the lifecycle. The first, `issue-to-merge`, takes a ready issue to a merged pull request.
+A factory takes a request, such as a GitHub issue, and has agents do the work while people decide at set points.
+This repository will hold factories for software development that you can install. Each one will be a Helm chart with
+the Workflows, triggers and agents for one job. They run on [kworkflow](https://github.com/kworkflow-dev/kworkflow)
+and [kagent](https://github.com/kagent-dev/kagent).
 
-The project is at the design stage, and no chart exists yet. The design is in
-[docs/design.md](docs/design.md).
+**There is no chart to install yet.** Most of what is here is a plan.
+
+## What works today
+
+- **Issue to pull request** works, but not from this repository. It is a plain Workflow in a maintainer's own
+  cluster. It has taken [an issue](https://github.com/kworkflow-dev/kworkflow/issues/238) to
+  [a pull request](https://github.com/kworkflow-dev/kworkflow/pull/239) that a person merged. It moves here as
+  [`request-to-pr`](ISSUE_request-to-pr), once kworkflow has a command that tests a Workflow.
+  kworkflow's [`pull-request-feedback`](https://github.com/kworkflow-dev/kworkflow/tree/main/examples/pull-request-feedback)
+  example has the same shape, and you can use it now with your own agents.
+- **[The incident example](examples/incident/README.md)** is here to try. Someone declares an incident in Slack,
+  and agents page people, investigate and draft the postmortem. The Workflow compiles, and its pager passes its tests
+  against fake paging services. Nobody has used it with a real agent, cluster, PagerDuty, Grafana or Twilio account,
+  and nobody has built the pager's image.
+
+## Planned factories
+
+`request-to-pr` comes first, as the [order of work](docs/design.md#order-of-work) says. Most of the others are ideas
+that nobody has scheduled. Each has its design in its issue.
+
+| Factory | What it is for |
+|---|---|
+| [`request-to-pr`](ISSUE_request-to-pr) | Takes a request to a reviewed pull request. Other factories build on it. |
+| [`refactor`](ISSUE_refactor) | Makes one change across many repositories, in waves. |
+| [`ai-dlc`](ISSUE_ai-dlc) | Turns a conversation into an approved intent, splits it into units and builds each one. |
+| [`pr-review`](ISSUE_pr-review) | Reviews pull requests that people open, and answers questions about the review. |
+| [`ci`](ISSUE_ci) | Tells a flaky CI failure from a real one. |
+| [`dependency-update`](ISSUE_dependency-update) | Reviews dependency updates, and fixes what they break. |
+| [`release`](ISSUE_release) | Writes release notes, and rolls a release out one environment at a time. |
+| [`deploy-watch`](ISSUE_deploy-watch) | Watches the metrics after a deploy, and proposes a revert. |
+| [`incident`](ISSUE_incident) | Helps people through an incident. The example above is its first version. |
+| [`prototype`](https://github.com/kworkflow-dev/factories/issues/2) | Puts a designer's idea in a test environment, and shares it. |
+| [`app-builder`](ISSUE_app-builder) | Builds a small app from approved components, for people who aren't engineers. |
+| [`swat`](ISSUE_swat) | Has several agents study a business problem, for a decision that a person makes. |
+| [`agent-evals`](ISSUE_agent-evals) | Compares models, prompts and tools on the same tasks. |
+
+## Where to look next
+
+- [docs/design.md](docs/design.md) says how a factory is built and what each one promises.
+- [The open issues](https://github.com/kworkflow-dev/factories/issues) also hold ideas that several factories share,
+  such as [a Jira start](ISSUE_jira-start) and [how much oversight a change gets](ISSUE_proportionate-oversight).
+- [kworkflow's examples](https://github.com/kworkflow-dev/kworkflow/tree/main/examples) have Workflows to try today.
 
 ## License
 
